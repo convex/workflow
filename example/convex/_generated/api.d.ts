@@ -20,6 +20,7 @@ import type * as test_contextRoundtrip from "../test/contextRoundtrip.js";
 import type * as test_convexErrors from "../test/convexErrors.js";
 import type * as test_fanIn from "../test/fanIn.js";
 import type * as test_inline from "../test/inline.js";
+import type * as test_inlineSize from "../test/inlineSize.js";
 import type * as test_oldSyntax from "../test/oldSyntax.js";
 import type * as transcription from "../transcription.js";
 import type * as userConfirmation from "../userConfirmation.js";
@@ -43,6 +44,7 @@ declare const fullApi: ApiFromModules<{
   "test/convexErrors": typeof test_convexErrors;
   "test/fanIn": typeof test_fanIn;
   "test/inline": typeof test_inline;
+  "test/inlineSize": typeof test_inlineSize;
   "test/oldSyntax": typeof test_oldSyntax;
   transcription: typeof transcription;
   userConfirmation: typeof userConfirmation;
