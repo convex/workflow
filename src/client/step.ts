@@ -17,7 +17,7 @@ import type {
   TransactionLimits,
   WorkflowComponent,
 } from "./types.js";
-import { MAX_JOURNAL_SIZE, failedResult } from "../shared.js";
+import { MAX_JOURNAL_SIZE, failedResult, successResult } from "../shared.js";
 import type { EventId, SchedulerOptions } from "../types.js";
 import { pick } from "convex-helpers";
 
@@ -188,7 +188,8 @@ export class StepExecutor {
                     target.args,
                     { transactionLimits: message.transactionLimits },
                   );
-            runResult = { kind: "success", returnValue: result ?? null };
+            // Fail the step if the result is too big to store in the journal.
+            runResult = successResult(result);
           } catch (error: unknown) {
             runResult = failedResult(error);
           }

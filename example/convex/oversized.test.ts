@@ -57,6 +57,27 @@ describe("oversized values", () => {
     expect(flow.out.error).toContain("Step return value too large");
   });
 
+  // The step fails both below and above the 1 MiB document limit.
+  test.each([900_000, 1_100_000])(
+    "large inline step return value (%i bytes) fails the step",
+    async (size) => {
+      const t = initConvexTest();
+      const workflowId = await t.mutation((ctx) =>
+        workflow.start(
+          ctx,
+          internal.oversized.largeInlineWorkflow,
+          { size },
+          { startAsync: true },
+        ),
+      );
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      const status = await t.run((ctx) =>
+        getStatus(ctx, components.workflow, workflowId),
+      );
+      expect(status).toEqual({ type: "completed", result: "caught" });
+    },
+  );
+
   test("large event value fails workflow and calls onComplete", async () => {
     const t = initConvexTest();
     const workflowId = await t.mutation(async (ctx) => {

@@ -1,7 +1,11 @@
 import { v } from "convex/values";
 import { sendEvent, defineEvent } from "@convex-dev/workflow";
 import { components, internal } from "./_generated/api.js";
-import { internalAction, internalMutation } from "./_generated/server.js";
+import {
+  internalAction,
+  internalMutation,
+  internalQuery,
+} from "./_generated/server.js";
 import { vWorkflowId } from "@convex-dev/workflow";
 import { vResultValidator } from "@convex-dev/workpool";
 import { workflow } from "./example.js";
@@ -25,6 +29,28 @@ export const largeReturnWorkflow = workflow
       {},
     );
     return result;
+  });
+
+export const largeReturnQuery = internalQuery({
+  args: { size: v.number() },
+  returns: v.string(),
+  handler: async (_ctx, { size }) => "x".repeat(size),
+});
+
+// Runs largeReturnQuery inline and reports whether the step failed.
+export const largeInlineWorkflow = workflow
+  .define({ args: { size: v.number() } })
+  .handler(async (step, { size }): Promise<string> => {
+    try {
+      await step.runQuery(
+        internal.oversized.largeReturnQuery,
+        { size },
+        { inline: true },
+      );
+      return "ok";
+    } catch {
+      return "caught";
+    }
   });
 
 export const bigEvent = defineEvent({
