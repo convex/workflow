@@ -407,7 +407,8 @@ export async function completeHandler(
       .collect();
     if (inProgress.length > 0) {
       const workpool = await getWorkpool(ctx, {});
-      for (const { step } of inProgress) {
+      for (const entry of inProgress) {
+        const { step } = entry;
         if (!step.kind || step.kind === "function" || step.kind === "sleep") {
           if (step.workId) {
             await workpool.cancel(ctx, step.workId);
@@ -419,6 +420,15 @@ export async function completeHandler(
             });
           }
         }
+        // Close the step here. Its own completion will come back with the old
+        // generation number, and onCompleteHandler in pool.ts drops those
+        // without touching the step. Left open, the step would block every
+        // later replay (journal.load short-circuits on an in-progress step),
+        // so restart() without `from` would hang forever.
+        step.inProgress = false;
+        step.completedAt = Date.now();
+        step.runResult = { kind: "canceled" };
+        await ctx.db.replace("steps", entry._id, entry);
       }
     }
     console.debug(`Canceled workflow:`, workflow);
