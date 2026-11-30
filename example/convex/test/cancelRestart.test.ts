@@ -12,10 +12,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// Canceling bumps the workflow's generation number, so the canceled step's
-// own completion is dropped by onCompleteHandler in pool.ts. Before
-// completeHandler closed the step itself, it stayed in progress forever and
-// restart() without `from` blocked on it: the workflow stayed inProgress.
+// Cancel used to bump the generation number, and onCompleteHandler in
+// pool.ts then dropped the canceled step's late completion, so the step
+// stayed in progress forever and restart() without `from` blocked on it.
+// endWorkflow in workflow.ts now closes every open step when the workflow
+// is canceled.
 test("restart after cancel doesn't hang on the canceled step", async () => {
   const t = initConvexTest();
   const id = await t.run((ctx) =>

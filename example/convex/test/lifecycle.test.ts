@@ -3,12 +3,14 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   cleanup,
+  createEvent,
   getStatus,
   listSteps,
   restart,
   sendEvent,
 } from "@convex-dev/workflow";
 import { components, internal } from "../_generated/api";
+import { v } from "convex/values";
 import { initConvexTest } from "../setup.test";
 import { workflow } from "./lifecycle";
 
@@ -23,7 +25,8 @@ afterEach(() => {
 // restart keeps the sleep's step row. When the sleep finished,
 // onCompleteHandler in pool.ts dropped its result because it carried the old
 // generation number, so the new generation's replay blocked on the step and
-// the workflow stayed inProgress forever.
+// the workflow stayed inProgress forever. finishStep now records the result
+// and replays the restarted workflow.
 test.each([{ from: undefined }, { from: 1 }])(
   "restart (from $from) while a step from the failed run is still running",
   async ({ from }) => {
@@ -106,3 +109,34 @@ test.each([810, 1100])(
     expect(status).toEqual({ type: "completed", result: "caught" });
   },
 );
+
+// Workflow B waits by ID on an event that workflow A created. Cleaning up A
+// used to delete that event, so a later send by ID threw "Event not found"
+// and B waited forever.
+test("cleanup keeps an event another workflow is waiting on", async () => {
+  const t = initConvexTest();
+  const a = await t.run((ctx) =>
+    workflow.start(ctx, internal.test.lifecycle.sleepOnce, {}),
+  );
+  const eventId = await t.run((ctx) =>
+    createEvent(ctx, components.workflow, { name: "shared", workflowId: a }),
+  );
+  const b = await t.run((ctx) =>
+    workflow.start(ctx, internal.test.lifecycle.waitById, { eventId }),
+  );
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(await t.run((ctx) => cleanup(ctx, components.workflow, a))).toBe(true);
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  await t.run((ctx) =>
+    sendEvent(ctx, components.workflow, {
+      id: eventId,
+      validator: v.string(),
+      value: "hello",
+    }),
+  );
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(await t.run((ctx) => getStatus(ctx, components.workflow, b))).toEqual({
+    type: "completed",
+    result: "hello",
+  });
+});

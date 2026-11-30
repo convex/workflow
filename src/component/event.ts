@@ -344,8 +344,12 @@ export const timeoutWait = internalMutation({
       return null;
     }
     const console = await getDefaultLogger(ctx);
+    // The waiting step's workflow, which can differ from the event's owner
+    // when it waits on another workflow's event by ID.
+    const workflow = await ctx.db.get("workflows", step.workflowId);
     console.event("eventTimedOut", {
-      workflowId: event.workflowId,
+      workflowId: step.workflowId,
+      workflowName: workflow?.name,
       eventName: event.name,
       stepNumber: step.stepNumber,
       durationMs: step.step.completedAt! - step.step.startedAt,

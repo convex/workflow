@@ -5,10 +5,11 @@
 // `timeoutWait`), and the workflow itself ending (workflow.ts `endWorkflow`,
 // which closes every step still open).
 //
-// Steps that are complete when they are created (an inline query or
-// mutation, or a wait that finds its event already sent) never pass through
-// "in progress", so journal.startSteps writes them directly, after the same
-// size check (`closeStep`).
+// Steps that are complete when they are created never pass through "in
+// progress". An inline query or mutation gets its size check in
+// StepExecutor.startSteps (src/client/step.ts) and journal.startSteps
+// stores its result as given. A wait that finds its event already sent is
+// closed in journal.startSteps with `closeStep`.
 
 import type { RunResult, WorkpoolOptions } from "@convex-dev/workpool";
 import type { Doc } from "./_generated/dataModel.js";
@@ -78,7 +79,7 @@ export async function finishStep(
   console.event("stepCompleted", {
     workflowId: entry.workflowId,
     workflowName: workflow?.name,
-    status: runResult.kind,
+    status: entry.step.runResult!.kind,
     stepName: entry.step.name,
     stepNumber: entry.stepNumber,
     durationMs: entry.step.completedAt! - entry.step.startedAt,

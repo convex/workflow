@@ -128,10 +128,10 @@ async function onCompleteHandler(
     }
     return;
   }
-  // No generation check: a step from an earlier generation can't still be
-  // open, because endWorkflow closes every open step whenever a workflow
-  // ends, and restart only runs on ended workflows. finishStep ignores a
-  // step that already ended.
+  // No generation check. A step still open from before a restart (a branch
+  // beside a failed `Promise.all`) records its result, and finishStep
+  // replays the restarted workflow if it was the last open step. A step
+  // that already ended, for example closed by a cancel, is ignored.
   await finishStep(ctx, journalEntry, args.result, {
     replay: true,
     workpoolOptions: args.context.workpoolOptions,

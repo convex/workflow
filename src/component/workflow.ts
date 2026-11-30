@@ -394,13 +394,14 @@ export async function completeHandler(
 }
 
 /**
- * The one place a workflow ends, whatever the result. Every step still in
- * progress is closed with a canceled result (finishStep, which also closes
- * its event), and its work is stopped: queued functions and sleeps are
- * canceled in the workpool, and child workflows are canceled. This happens
- * on success and failure too, not only on cancel: a branch still running
- * beside a failed `Promise.all`, or a step the handler never awaited, is
- * stopped when its workflow ends. Then `onComplete` runs.
+ * The one place a workflow ends, whatever the result. On cancel, every step
+ * still in progress is closed with a canceled result (finishStep, which also
+ * closes its event), and its work is stopped: queued functions and sleeps
+ * are canceled in the workpool, and child workflows are canceled. On success
+ * or failure, a step still running (a branch beside a failed `Promise.all`,
+ * or a step the handler never awaited) is left to finish. Its result is
+ * recorded by finishStep, and replays the workflow if it was restarted in
+ * the meantime. Then `onComplete` runs.
  */
 export async function endWorkflow(
   ctx: MutationCtx,
@@ -419,12 +420,15 @@ export async function endWorkflow(
   // see a finished workflow and don't enqueue a replay.
   await ctx.db.replace("workflows", workflow._id, workflow);
   // TODO: can we cancel these asynchronously if there's more than one?
-  const inProgress = await ctx.db
-    .query("steps")
-    .withIndex("inProgress", (q) =>
-      q.eq("step.inProgress", true).eq("workflowId", workflow._id),
-    )
-    .collect();
+  const inProgress =
+    runResult.kind === "canceled"
+      ? await ctx.db
+          .query("steps")
+          .withIndex("inProgress", (q) =>
+            q.eq("step.inProgress", true).eq("workflowId", workflow._id),
+          )
+          .collect()
+      : [];
   if (inProgress.length > 0) {
     const workpool = await getWorkpool(ctx, {});
     for (const entry of inProgress) {
@@ -537,6 +541,13 @@ async function cleanupEvents(ctx: MutationCtx, workflowId: Id<"workflows">) {
   for await (const event of ctx.db
     .query("events")
     .withIndex("workflowId_state", (q) => q.eq("workflowId", workflowId))) {
+    // A step in another workflow can wait on this event by ID. Deleting it
+    // would leave that wait open forever, so the row stays until that
+    // workflow's own cleanup (deleteSteps) deletes it.
+    if (event.state.kind === "waiting") {
+      const waiter = await ctx.db.get("steps", event.state.stepId);
+      if (waiter && waiter.workflowId !== workflowId) continue;
+    }
     await ctx.db.delete("events", event._id);
     if (await transactionBudgetMostlyConsumed(ctx)) {
       await ctx.scheduler.runAfter(0, internal.workflow.cleanupEventsContinue, {

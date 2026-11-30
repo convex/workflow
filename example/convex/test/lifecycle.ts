@@ -48,3 +48,13 @@ export const bigInline = workflow
       return "caught";
     }
   });
+
+// Waits on an event by ID that another workflow owns.
+export const waitById = workflow
+  .define({ args: { eventId: v.string() } })
+  .handler(async (step, args): Promise<string> => {
+    return await step.awaitEvent({
+      id: args.eventId as never,
+      validator: v.string(),
+    });
+  });
