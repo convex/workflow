@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1
+
+### Patch Changes
+
+- Support Workpool 0.5.x alongside 0.4.16 and later 0.4.x releases.
+
 ## 0.5.0
 
 ### Minor Changes
