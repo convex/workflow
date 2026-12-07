@@ -59,7 +59,11 @@ export const step = v.union(
     kind: v.literal("event"),
     ...stepCommonFields,
     eventId: v.optional(v.id("events")),
-    args: v.object({ eventId: v.optional(v.id("events")) }),
+    args: v.object({
+      eventId: v.optional(v.id("events")),
+      // Milliseconds, set when `step.awaitEvent` was called with a timeout.
+      timeout: v.optional(v.number()),
+    }),
   }),
   v.object({
     kind: v.literal("sleep"),

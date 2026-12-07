@@ -73,6 +73,18 @@ type InlineArgs =
       transactionLimits?: TransactionLimits;
     };
 
+export type AwaitEventArgs<T = unknown, Name extends string = string> = (
+  { name: Name; id?: EventId<Name> } | { name?: Name; id: EventId<Name> }
+) & {
+  validator?: Validator<T, any, any>;
+};
+
+/**
+ * The result of `step.awaitEvent` called with a `timeout`.
+ */
+export type AwaitEventResult<T> =
+  { kind: "event"; value: T } | { kind: "timeout" };
+
 export type WorkflowCtx = {
   /**
    * The ID of the workflow currently running.
@@ -151,12 +163,26 @@ export type WorkflowCtx = {
    * @param event
    */
   awaitEvent<T = unknown, Name extends string = string>(
-    event: (
-      { name: Name; id?: EventId<Name> } | { name?: Name; id: EventId<Name> }
-    ) & {
-      validator?: Validator<T, any, any>;
-    },
+    event: AwaitEventArgs<T, Name> & { timeout?: undefined },
   ): Promise<T>;
+  /**
+   * Blocks until a matching event is sent to this workflow, or until
+   * `timeout` milliseconds pass, whichever comes first.
+   *
+   * Resolves to `{ kind: "event", value }` if the event arrived in time, or
+   * `{ kind: "timeout" }` otherwise. It does not throw on timeout. If the event
+   * is sent with an error, it throws, as without a timeout.
+   *
+   * Otherwise it matches events as it does without a timeout. A send by name
+   * after the timeout is stored for the next wait with that name, and a send
+   * by ID after the timeout throws "Event already consumed".
+   *
+   * @param event - The name or ID of the event, an optional validator, and the
+   *   timeout in milliseconds.
+   */
+  awaitEvent<T = unknown, Name extends string = string>(
+    event: AwaitEventArgs<T, Name> & { timeout: number },
+  ): Promise<AwaitEventResult<T>>;
 
   /**
    * Suspend execution for the given duration.
@@ -240,24 +266,43 @@ export function createWorkflowCtx(
       });
     },
 
-    awaitEvent: async (event) => {
+    awaitEvent: (async (
+      event: AwaitEventArgs & { timeout?: number },
+    ): Promise<unknown> => {
+      const { timeout } = event;
+      if (
+        timeout !== undefined &&
+        !(Number.isFinite(timeout) && timeout >= 0)
+      ) {
+        throw new Error(
+          `awaitEvent timeout must be a non-negative number of milliseconds, got ${timeout}`,
+        );
+      }
+      // Keep the args identical to before for untimed waits, so existing
+      // journals replay without a mismatch.
+      const args: { eventId?: EventId; timeout?: number } =
+        timeout === undefined
+          ? { eventId: event.id }
+          : { eventId: event.id, timeout };
       const result = await run(sender, {
         name: event.name ?? event.id ?? "Event",
-        target: {
-          kind: "event",
-          args: { eventId: event.id },
-        },
+        target: { kind: "event", args },
         retry: undefined,
         inline: false,
         unstableArgs: false,
         schedulerOptions: {},
         transactionLimits: undefined,
       });
-      if (event.validator) {
-        return parse(event.validator, result);
+      const validate = (value: unknown) =>
+        event.validator ? parse(event.validator, value) : value;
+      if (timeout === undefined) {
+        return validate(result);
       }
-      return result as any;
-    },
+      const timed = result as AwaitEventResult<unknown>;
+      return timed.kind === "event"
+        ? { kind: "event", value: validate(timed.value) }
+        : timed;
+    }) as WorkflowCtx["awaitEvent"],
   } satisfies WorkflowCtx;
 }
 

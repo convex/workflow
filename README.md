@@ -751,6 +751,47 @@ See [`example/convex/passingSignals.ts`](./example/convex/passingSignals.ts) for
 a complete example of creating events, passing their IDs around, and sending
 signals.
 
+#### Waiting with a timeout
+
+Pass `timeout` (in milliseconds) to stop waiting after a set time. With a
+timeout, `awaitEvent` resolves to `{ kind: "event", value }` or
+`{ kind: "timeout" }` instead of the bare value, and it does not throw on
+timeout. An error sent with the event still throws.
+
+```ts
+const answer = await step.awaitEvent({
+  name: "callAnswered",
+  validator: v.object({ by: v.string() }),
+  timeout: 30_000,
+});
+if (answer.kind === "timeout") {
+  return "no answer";
+}
+return `answered by ${answer.value.by}`;
+```
+
+Otherwise a timed wait matches events as an untimed one does. An event sent by
+name before the wait starts is received right away. An event sent by name after
+the wait timed out is stored for the next wait with that name. To ignore a reply
+meant for an earlier wait, send an ID with the request, check it in the reply,
+and wait again if it doesn't match:
+
+```ts
+const requestId = await step.runMutation(internal.calls.sendRequest, {});
+while (true) {
+  const answer = await step.awaitEvent({
+    name: "callAnswered",
+    validator: v.object({ requestId: v.string(), by: v.string() }),
+    timeout: 30_000,
+  });
+  if (answer.kind === "timeout") return "no answer";
+  if (answer.value.requestId === requestId)
+    return `answered by ${answer.value.by}`;
+}
+```
+
+See [`example/convex/timedEvents.ts`](./example/convex/timedEvents.ts).
+
 ### Running nested workflows with `step.runWorkflow`
 
 Use `step.runWorkflow` to run another workflow as a single step in the current
