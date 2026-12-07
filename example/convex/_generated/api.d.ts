@@ -19,6 +19,7 @@ import type * as passingSignals from "../passingSignals.js";
 import type * as test_cleanupEvents from "../test/cleanupEvents.js";
 import type * as test_contextRoundtrip from "../test/contextRoundtrip.js";
 import type * as test_convexErrors from "../test/convexErrors.js";
+import type * as test_crossWorkflowEvent from "../test/crossWorkflowEvent.js";
 import type * as test_fanIn from "../test/fanIn.js";
 import type * as test_inline from "../test/inline.js";
 import type * as test_inlineSize from "../test/inlineSize.js";
@@ -45,6 +46,7 @@ declare const fullApi: ApiFromModules<{
   "test/cleanupEvents": typeof test_cleanupEvents;
   "test/contextRoundtrip": typeof test_contextRoundtrip;
   "test/convexErrors": typeof test_convexErrors;
+  "test/crossWorkflowEvent": typeof test_crossWorkflowEvent;
   "test/fanIn": typeof test_fanIn;
   "test/inline": typeof test_inline;
   "test/inlineSize": typeof test_inlineSize;
