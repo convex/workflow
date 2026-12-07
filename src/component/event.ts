@@ -2,16 +2,23 @@
 
 import { v } from "convex/values";
 import { mutation, type MutationCtx } from "./_generated/server.js";
-import { vResultValidator } from "@convex-dev/workpool";
+import {
+  vResultValidator,
+  type RunResult,
+  type WorkpoolOptions,
+} from "@convex-dev/workpool";
 import type { Doc, Id } from "./_generated/dataModel.js";
 import { assert } from "convex-helpers";
-import { enqueueWorkflow, getWorkpool, workpoolOptions } from "./pool.js";
-import { checkForOversizedResult } from "./oversizedValues.js";
+import { workpoolOptions } from "./pool.js";
+import { closeStep, finishStep } from "./finish.js";
 
 export async function awaitEvent(
   ctx: MutationCtx,
   entry: Doc<"steps">,
-  args: { eventId?: Id<"events">; name: string },
+  args: {
+    eventId?: Id<"events">;
+    name: string;
+  },
 ) {
   const event = await getOrCreateEvent(ctx, entry.workflowId, args, [
     "sent",
@@ -28,6 +35,11 @@ export async function awaitEvent(
         `Event already waiting: ${event._id} (${entry.step.name}) in workflow ${entry.workflowId} step ${entry.stepNumber} (${entry._id})`,
       );
     }
+    case "canceled": {
+      throw new Error(
+        `Event's wait already ended: ${event._id} (${entry.step.name}) in workflow ${entry.workflowId} step ${entry.stepNumber} (${entry._id})`,
+      );
+    }
   }
 
   switch (event.state.kind) {
@@ -41,9 +53,9 @@ export async function awaitEvent(
           stepId: entry._id,
         },
       });
-      entry.step.runResult = checkForOversizedResult(event.state.result);
-      entry.step.inProgress = false;
-      entry.step.completedAt = Date.now();
+      // The step was never in progress, so it is closed here rather than
+      // through finishStep, and the handler carries on in this run.
+      closeStep(entry, event.state.result);
       break;
     }
     case "created": {
@@ -111,74 +123,98 @@ export const send = mutation({
   },
   returns: v.id("events"),
   handler: async (ctx, args) => {
-    const event = await getOrCreateEvent(
-      ctx,
-      args.workflowId,
-      {
-        eventId: args.eventId,
-        name: args.name,
-      },
-      ["waiting", "created"],
-    );
-    const { workflowId } = event;
-    const name = args.name ?? event.name;
-    switch (event.state.kind) {
-      case "sent": {
-        throw new Error(
-          `Event already sent: ${event._id} (${name}) in workflow ${workflowId}`,
-        );
-      }
-      case "consumed": {
-        throw new Error(
-          `Event already consumed: ${event._id} (${name}) in workflow ${workflowId}`,
-        );
-      }
-      case "created": {
-        await ctx.db.patch("events", event._id, {
-          state: { kind: "sent", result: args.result, sentAt: Date.now() },
-        });
-        break;
-      }
-      case "waiting": {
-        const step = await ctx.db.get("steps", event.state.stepId);
-        assert(
-          step,
-          `Entry ${event.state.stepId} not found when sending event ${event._id} (${name}) in workflow ${workflowId}`,
-        );
-        assert(step.step.kind === "event", "Step is not an event");
-        step.step.eventId = event._id;
-        step.step.runResult = checkForOversizedResult(args.result);
-        step.step.inProgress = false;
-        step.step.completedAt = Date.now();
-        await ctx.db.replace("steps", step._id, step);
-        await ctx.db.patch("events", event._id, {
-          state: {
-            kind: "consumed",
-            stepId: step._id,
-            waitingAt: event.state.waitingAt,
-            sentAt: Date.now(),
-            consumedAt: Date.now(),
-          },
-        });
-        const anyMoreEvents = await ctx.db
-          .query("events")
-          .withIndex("workflowId_state", (q) =>
-            q.eq("workflowId", workflowId).eq("state.kind", "waiting"),
-          )
-          .order("desc")
-          .first();
-        if (!anyMoreEvents) {
-          const workflow = await ctx.db.get("workflows", workflowId);
-          assert(workflow, `Workflow ${workflowId} not found`);
-          const workpool = await getWorkpool(ctx, args.workpoolOptions);
-          await enqueueWorkflow(ctx, workflow, workpool);
+    // Normally runs once. It runs again only after finding a "waiting" event
+    // whose step already ended (left by a workflow that ended before
+    // endWorkflow closed events): endWait marks that event canceled, and a
+    // send by name looks for another one.
+    while (true) {
+      const event = await getOrCreateEvent(
+        ctx,
+        args.workflowId,
+        { eventId: args.eventId, name: args.name },
+        ["waiting", "created"],
+      );
+      const { workflowId } = event;
+      const name = args.name ?? event.name;
+      switch (event.state.kind) {
+        case "sent": {
+          throw new Error(
+            `Event already sent: ${event._id} (${name}) in workflow ${workflowId}`,
+          );
         }
-        break;
+        case "consumed": {
+          throw new Error(
+            `Event already consumed: ${event._id} (${name}) in workflow ${workflowId}`,
+          );
+        }
+        case "canceled": {
+          // Its wait ended with its workflow, so there is nothing to deliver to.
+          return event._id;
+        }
+        case "created": {
+          await ctx.db.patch("events", event._id, {
+            state: { kind: "sent", result: args.result, sentAt: Date.now() },
+          });
+          return event._id;
+        }
+        case "waiting": {
+          const delivered = await endWait(
+            ctx,
+            event,
+            event.state,
+            args.result,
+            args.workpoolOptions,
+          );
+          if (delivered || args.eventId) {
+            return event._id;
+          }
+          continue;
+        }
       }
     }
-    return event._id;
   },
 });
+
+/**
+ * Ends the wait on `event` through finishStep, which stores the result on the
+ * waiting step, marks the event consumed and replays the workflow if no other
+ * step is open. If the step already ended, it marks the event canceled
+ * instead and returns false.
+ */
+async function endWait(
+  ctx: MutationCtx,
+  event: Doc<"events">,
+  state: Extract<Doc<"events">["state"], { kind: "waiting" }>,
+  result: RunResult,
+  options: WorkpoolOptions | undefined,
+): Promise<boolean> {
+  const step = await ctx.db.get("steps", state.stepId);
+  const now = Date.now();
+  if (step) {
+    assert(step.step.kind === "event", "Step is not an event");
+    const ended = await finishStep(ctx, step, result, {
+      event: {
+        kind: "consumed",
+        stepId: step._id,
+        waitingAt: state.waitingAt,
+        sentAt: now,
+        consumedAt: now,
+      },
+      replay: true,
+      workpoolOptions: options,
+    });
+    if (ended) return true;
+  }
+  await ctx.db.patch("events", event._id, {
+    state: {
+      kind: "canceled",
+      waitingAt: state.waitingAt,
+      canceledAt: now,
+      stepId: state.stepId,
+    },
+  });
+  return false;
+}
 
 export const create = mutation({
   args: {
