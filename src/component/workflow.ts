@@ -490,6 +490,7 @@ export const cleanup = mutation({
     logger.debug(`Cleaning up workflow ${workflowId}`, workflow);
     await ctx.db.delete("workflows", workflowId);
     await cleanupStepsFrom(ctx, workflowId, 0);
+    await cleanupEvents(ctx, workflowId);
     return true;
   },
 });
@@ -507,6 +508,38 @@ export const cleanupContinue = internalMutation({
 });
 
 const CLEANUP_BATCH_SIZE = 256;
+
+export const cleanupEventsContinue = internalMutation({
+  args: { workflowId: v.id("workflows") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await cleanupEvents(ctx, args.workflowId);
+    return null;
+  },
+});
+
+// Deletes every event of the workflow. `deleteSteps` only deletes events that
+// a step refers to, so this also gets ones sent but never waited for.
+async function cleanupEvents(ctx: MutationCtx, workflowId: Id<"workflows">) {
+  for await (const event of ctx.db
+    .query("events")
+    .withIndex("workflowId_state", (q) => q.eq("workflowId", workflowId))) {
+    // A step in another workflow can wait on this event by ID. Deleting it
+    // would leave that wait open forever, so the row stays until that
+    // workflow's own cleanup (deleteSteps) deletes it.
+    if (event.state.kind === "waiting") {
+      const waiter = await ctx.db.get("steps", event.state.stepId);
+      if (waiter && waiter.workflowId !== workflowId) continue;
+    }
+    await ctx.db.delete("events", event._id);
+    if (await transactionBudgetMostlyConsumed(ctx)) {
+      await ctx.scheduler.runAfter(0, internal.workflow.cleanupEventsContinue, {
+        workflowId,
+      });
+      return;
+    }
+  }
+}
 
 async function transactionBudgetMostlyConsumed(
   ctx: MutationCtx,
