@@ -160,16 +160,19 @@ export const send = mutation({
             consumedAt: Date.now(),
           },
         });
+        // The waiting step can belong to another workflow when it waits on
+        // this event by ID.
+        const waiterId = step.workflowId;
         const anyMoreEvents = await ctx.db
           .query("events")
           .withIndex("workflowId_state", (q) =>
-            q.eq("workflowId", workflowId).eq("state.kind", "waiting"),
+            q.eq("workflowId", waiterId).eq("state.kind", "waiting"),
           )
           .order("desc")
           .first();
         if (!anyMoreEvents) {
-          const workflow = await ctx.db.get("workflows", workflowId);
-          assert(workflow, `Workflow ${workflowId} not found`);
+          const workflow = await ctx.db.get("workflows", waiterId);
+          assert(workflow, `Workflow ${waiterId} not found`);
           const workpool = await getWorkpool(ctx, args.workpoolOptions);
           await enqueueWorkflow(ctx, workflow, workpool);
         }
