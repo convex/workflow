@@ -18,6 +18,7 @@ import type {
   WorkflowComponent,
 } from "./types.js";
 import { MAX_JOURNAL_SIZE, failedResult } from "../shared.js";
+import { checkForOversizedResult } from "../component/oversizedValues.js";
 import type { EventId, SchedulerOptions } from "../types.js";
 import { pick } from "convex-helpers";
 
@@ -211,7 +212,13 @@ export class StepExecutor {
                     target.args,
                     { transactionLimits: message.transactionLimits },
                   );
-            runResult = { kind: "success", returnValue: result ?? null };
+            // Same size limit as a queued step's result (pool.ts onComplete),
+            // so an oversized inline result fails the step instead of making
+            // journal.startSteps throw "Value is too large" for the whole run.
+            runResult = checkForOversizedResult({
+              kind: "success",
+              returnValue: result ?? null,
+            });
           } catch (error: unknown) {
             runResult = failedResult(error);
           }
