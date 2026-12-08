@@ -134,7 +134,15 @@ async function onCompleteHandler(
   const { generationNumber } = args.context;
   const workflow = await ctx.db.get("workflows", workflowId);
   assert(workflow, `Workflow not found: ${workflowId}`);
-  if (workflow.generationNumber !== generationNumber) {
+  // A step started by an earlier generation. If the workflow is running again
+  // (`restart` kept this step row, since it deletes the ones to rerun), the
+  // new generation's replay is blocked on this step, so record the result
+  // below and enqueue the current generation. Otherwise (`cancel` bumped the
+  // generation and set runResult) drop it.
+  if (
+    workflow.generationNumber !== generationNumber &&
+    workflow.runResult !== undefined
+  ) {
     console.error(
       `Workflow: ${workflowId} already has generation number ${workflow.generationNumber} when completing ${stepId}. Expected ${generationNumber}`,
     );
