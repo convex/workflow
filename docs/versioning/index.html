@@ -1,0 +1,1082 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Workflow versioning &amp; step.journal — @convex-dev/workflow</title>
+<meta name="description" content="How @convex-dev/workflow lets you change workflow code without breaking in-flight runs: the version option, step.journal, recipes, gotchas, a scorecard, trade-offs, and a comparison with Temporal, Trigger.dev, and Inngest." />
+<style>
+  :root {
+    --bg: #ffffff;
+    --bg-soft: #f6f7f9;
+    --bg-code: #0f1218;
+    --fg: #1b1f27;
+    --fg-soft: #4d5564;
+    --fg-mute: #7a8292;
+    --line: #e3e6eb;
+    --accent: #e4572e;
+    --accent-soft: #fde9e1;
+    --ok: #1f8a5a;
+    --ok-soft: #e2f4ea;
+    --warn: #b7790a;
+    --warn-soft: #fbf1d8;
+    --bad: #c23a3a;
+    --bad-soft: #fbe3e3;
+    --info: #2d5fb8;
+    --info-soft: #e3ebfa;
+    --code-fg: #e6e9ef;
+    --code-kw: #ff9d6c;
+    --code-str: #9ad68b;
+    --code-com: #7a8699;
+    --code-num: #f2c66d;
+    --code-fn: #8fc6ff;
+    --radius: 10px;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e1117;
+      --bg-soft: #161b24;
+      --bg-code: #0a0d12;
+      --fg: #e6e9ef;
+      --fg-soft: #b4bcc9;
+      --fg-mute: #7f8a9b;
+      --line: #27303d;
+      --accent: #ff7a4d;
+      --accent-soft: #3a2119;
+      --ok: #4cc38a;
+      --ok-soft: #14301f;
+      --warn: #e5b74a;
+      --warn-soft: #3a2f12;
+      --bad: #f07070;
+      --bad-soft: #3a1818;
+      --info: #7aa7ff;
+      --info-soft: #152238;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; font-family: var(--sans); color: var(--fg); background: var(--bg);
+    line-height: 1.55; font-size: 16px;
+  }
+  a { color: var(--info); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { font-family: var(--mono); font-size: 0.9em; background: var(--bg-soft); padding: 0.1em 0.35em; border-radius: 5px; }
+  pre { margin: 0; }
+  pre code { display: block; background: var(--bg-code); color: var(--code-fg); padding: 14px 16px; border-radius: var(--radius); overflow-x: auto; font-size: 13.5px; line-height: 1.5; }
+  .kw { color: var(--code-kw); } .str { color: var(--code-str); } .com { color: var(--code-com); font-style: italic; } .num { color: var(--code-num); } .fn { color: var(--code-fn); }
+
+  .layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); max-width: 1240px; margin: 0 auto; }
+  nav.side {
+    position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 28px 18px; border-right: 1px solid var(--line);
+    font-size: 14px;
+  }
+  nav.side .brand { font-weight: 700; letter-spacing: -0.01em; margin-bottom: 4px; }
+  nav.side .brand small { display: block; font-weight: 400; color: var(--fg-mute); font-size: 12px; }
+  nav.side ol { list-style: none; padding: 0; margin: 20px 0 0; }
+  nav.side li { margin: 2px 0; }
+  nav.side a { display: block; padding: 5px 8px; border-radius: 6px; color: var(--fg-soft); }
+  nav.side a:hover { background: var(--bg-soft); text-decoration: none; }
+  nav.side a.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  main { padding: 36px 48px 96px; min-width: 0; }
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; }
+    nav.side { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+    nav.side ol { display: flex; flex-wrap: wrap; gap: 4px; }
+    main { padding: 24px 18px 80px; }
+  }
+
+  header.hero { padding-bottom: 28px; border-bottom: 1px solid var(--line); margin-bottom: 40px; }
+  header.hero h1 { font-size: 40px; letter-spacing: -0.02em; margin: 0 0 10px; line-height: 1.1; }
+  header.hero p.lede { font-size: 19px; color: var(--fg-soft); max-width: 760px; margin: 0 0 18px; }
+  .pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); margin-right: 6px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-top: 22px; }
+  .tile { background: var(--bg-soft); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
+  .tile .k { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--fg-mute); }
+  .tile .v { font-size: 22px; font-weight: 700; margin-top: 2px; letter-spacing: -0.01em; }
+  .tile .d { font-size: 13px; color: var(--fg-soft); margin-top: 2px; }
+
+  section { margin-bottom: 64px; scroll-margin-top: 20px; }
+  h2 { font-size: 28px; letter-spacing: -0.02em; margin: 0 0 6px; }
+  h3 { font-size: 19px; margin: 28px 0 8px; letter-spacing: -0.01em; }
+  h4 { font-size: 15px; margin: 18px 0 6px; }
+  .sub { color: var(--fg-soft); margin: 0 0 20px; font-size: 16px; }
+  p { max-width: 76ch; }
+  ul, ol { max-width: 76ch; padding-left: 22px; }
+  li { margin: 4px 0; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  @media (max-width: 1000px) { .two { grid-template-columns: 1fr; } }
+  .card { background: var(--bg-soft); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; }
+  .card h4 { margin-top: 0; }
+  .callout { border-left: 4px solid var(--info); background: var(--info-soft); padding: 12px 16px; border-radius: 0 var(--radius) var(--radius) 0; margin: 16px 0; }
+  .callout.warn { border-color: var(--warn); background: var(--warn-soft); }
+  .callout.bad { border-color: var(--bad); background: var(--bad-soft); }
+  .callout.ok { border-color: var(--ok); background: var(--ok-soft); }
+  .callout p:last-child { margin-bottom: 0; }
+  .callout p:first-child { margin-top: 0; }
+
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--fg-mute); font-weight: 600; }
+  td code { white-space: nowrap; }
+  .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+  .table-wrap table { min-width: 720px; }
+  #score-table { min-width: 1100px; }
+  #score-table td:nth-child(6) { min-width: 260px; }
+  #score-table td:nth-child(2) { min-width: 200px; }
+  .cmp { min-width: 1100px; }
+
+  .badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+  .b-ok { background: var(--ok-soft); color: var(--ok); }
+  .b-warn { background: var(--warn-soft); color: var(--warn); }
+  .b-bad { background: var(--bad-soft); color: var(--bad); }
+  .b-info { background: var(--info-soft); color: var(--info); }
+  .b-mute { background: var(--bg-soft); color: var(--fg-soft); border: 1px solid var(--line); }
+
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 10px; }
+  .tabs button, .filters button, .sim select, .sim button {
+    font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--fg-soft); cursor: pointer;
+  }
+  .tabs button:hover, .filters button:hover { background: var(--bg-soft); }
+  .tabs button.active, .filters button.active { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+  .recipe-meta { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 10px; }
+
+  .gotchas { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+  .gotcha { border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; background: var(--bg); }
+  .gotcha .n { font-family: var(--mono); font-size: 12px; color: var(--fg-mute); }
+  .gotcha h4 { margin: 4px 0 6px; }
+  .gotcha p { font-size: 14px; margin: 0 0 6px; color: var(--fg-soft); }
+
+  /* simulator */
+  .sim { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .sim .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; padding: 16px 18px; background: var(--bg-soft); border-bottom: 1px solid var(--line); }
+  .sim label { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--fg-mute); margin-bottom: 4px; }
+  .sim select { width: 100%; border-radius: 8px; }
+  .sim input[type=range] { width: 100%; }
+  .sim .range-val { font-family: var(--mono); font-size: 13px; color: var(--fg-soft); }
+  .sim .body { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 0; }
+  @media (max-width: 1000px) { .sim .body { grid-template-columns: 1fr; } }
+  .sim .code-col { padding: 16px 18px; border-right: 1px solid var(--line); }
+  .sim .code-col pre code { white-space: pre-wrap; word-break: break-word; font-size: 12.5px; }
+  @media (max-width: 1000px) { .sim .code-col { border-right: 0; border-bottom: 1px solid var(--line); } }
+  .sim .out-col { padding: 16px 18px; }
+  .sim h5 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--fg-mute); }
+  .sim .verdict { padding: 10px 14px; border-radius: 8px; font-weight: 600; margin-bottom: 14px; }
+  .sim .verdict.ok { background: var(--ok-soft); color: var(--ok); }
+  .sim .verdict.warn { background: var(--warn-soft); color: var(--warn); }
+  .sim .verdict.bad { background: var(--bad-soft); color: var(--bad); }
+  .sim .verdict small { display: block; font-weight: 400; color: var(--fg-soft); margin-top: 2px; }
+  .journal { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0 14px; }
+  .entry { font-family: var(--mono); font-size: 12.5px; padding: 5px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg-soft); }
+  .entry .v { color: var(--fg-mute); }
+  .entry.v1 { border-color: #8fb3ff55; } .entry.v2 { border-color: #ffb48a66; } .entry.v3 { border-color: #9ad68b66; }
+  .entry.consumed { opacity: 0.55; text-decoration: line-through; }
+  .entry.new { box-shadow: 0 0 0 2px var(--accent-soft); }
+  .frontier { font-size: 11px; color: var(--accent); font-weight: 600; letter-spacing: 0.04em; }
+  .deploy { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px dashed var(--line); }
+  .deploy:last-child { border-bottom: 0; }
+  .deploy .t { font-size: 13px; color: var(--fg-soft); margin: 2px 0; }
+  .deploy .t b { color: var(--fg); }
+  .err { font-family: var(--mono); font-size: 12.5px; color: var(--bad); background: var(--bad-soft); padding: 8px 10px; border-radius: 7px; white-space: pre-wrap; }
+  .sim-note { font-size: 13px; color: var(--fg-soft); margin: 12px 0 0; }
+
+  .cmp th:first-child, .cmp td:first-child { font-weight: 600; min-width: 180px; }
+  .rank { counter-reset: r; list-style: none; padding: 0; }
+  .rank li { counter-increment: r; display: grid; grid-template-columns: 34px 1fr; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .rank li::before { content: counter(r); font-weight: 700; color: var(--accent); font-size: 20px; line-height: 1.1; }
+  .rank li b { display: block; }
+  .rank li p { margin: 4px 0 0; font-size: 14px; color: var(--fg-soft); }
+  footer { color: var(--fg-mute); font-size: 13px; border-top: 1px solid var(--line); padding-top: 18px; }
+  .sources li { font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav class="side" aria-label="Sections">
+  <div class="brand">@convex-dev/workflow<small>Versioning &amp; <code>step.journal</code></small></div>
+  <ol>
+    <li><a href="#problem">1. The problem</a></li>
+    <li><a href="#feature">2. The feature</a></li>
+    <li><a href="#model">3. Mental model</a></li>
+    <li><a href="#simulator">4. Replay simulator</a></li>
+    <li><a href="#recipes">5. Recipes</a></li>
+    <li><a href="#gotchas">6. Gotchas</a></li>
+    <li><a href="#scorecard">7. Scorecard</a></li>
+    <li><a href="#tradeoffs">8. Trade-offs</a></li>
+    <li><a href="#competitive">9. Competitive analysis</a></li>
+    <li><a href="#followups">10. Proposed follow-ups</a></li>
+    <li><a href="#testing">11. How it was tested</a></li>
+    <li><a href="#sources">Sources</a></li>
+  </ol>
+</nav>
+
+<main>
+<header class="hero">
+  <span class="pill">PR #279</span><span class="pill">@convex-dev/workflow</span>
+  <h1>Changing workflow code without breaking the runs already in flight</h1>
+  <p class="lede">Durable workflows replay their recorded history every time they resume. That makes a code change a migration. This page explains the <code>version</code> option and the <code>step.journal</code> namespace, how to use them safely, where they fall short, and how the design compares with Temporal, Trigger.dev, and Inngest.</p>
+  <div class="tiles">
+    <div class="tile"><div class="k">New API surface</div><div class="v">1 option, 3 methods</div><div class="d"><code>version</code>, <code>getVersion()</code>, <code>getStepCount()</code>, <code>consumeNext()</code></div></div>
+    <div class="tile"><div class="k">Data migration</div><div class="v">None</div><div class="d">Optional schema fields; old steps read as version 0</div></div>
+    <div class="tile"><div class="k">Scenario tests</div><div class="v">184</div><div class="d">Two independent suites built on <code>defineTestApp</code></div></div>
+    <div class="tile"><div class="k">Code-shape changes</div><div class="v">All navigable</div><div class="d">Cost concentrates in the mental model and four operational gaps</div></div>
+  </div>
+</header>
+
+<!-- 1 -->
+<section id="problem">
+  <h2>1. The problem: replay makes every code change a migration</h2>
+  <p class="sub">Why a durable workflow engine cares what your code looked like last week.</p>
+  <p>A workflow handler is re-executed from the top every time it resumes. Each <code>step.run*</code> call is matched <em>positionally</em> against the journal of recorded steps. If the recorded step at that position has the same name, kind, and arguments, the recorded result is returned without running anything. When the journal runs out, the handler is at the <strong>frontier</strong> and new steps actually execute.</p>
+  <p>That contract is what makes workflows durable, and it is also what breaks when you edit the handler. Insert a step, remove one, reorder two, or change arguments, and the next replay of any in-flight workflow hits this:</p>
+  <pre><code class="ts">Journal entry mismatch:
+
+{"name":"order:reserve","kind":"function","args":{"sku":"A1"}}
+
+!==
+
+{"name":"order:reserveAndCharge","kind":"function","args":{"sku":"A1"}}</code></pre>
+  <p>Two things make this harder on Convex than on worker-based engines:</p>
+  <ul>
+    <li><strong>One deployment, one version of each function.</strong> Temporal and Trigger.dev can keep old executions on old worker builds. A Convex project has exactly one copy of each function at a time, so the new code must understand old histories.</li>
+    <li><strong>Steps are scheduled work, not snapshots of code.</strong> A step queued in the workpool before a deploy runs whatever implementation is live when it is picked up. Replay matching cannot see that.</li>
+  </ul>
+  <div class="callout">
+    <p><strong>Before this change</strong> the only tools were per-call <code>unstableArgs</code>, <code>step.withOptions()</code>, and <code>restart()</code>. They repair argument drift but cannot tell a handler <em>which</em> code recorded the history it is replaying. The feature below adds that signal.</p>
+  </div>
+</section>
+
+<!-- 2 -->
+<section id="feature">
+  <h2>2. The feature</h2>
+  <p class="sub">A version stamp on history, and a position-scoped way to read and skip it.</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>API</th><th>What it does</th><th>Deterministic?</th></tr></thead>
+    <tbody>
+      <tr><td><code>version: number</code> on <code>workflow.define</code></td><td>Defaults to 0. Stamped on the workflow when it starts and on each journal entry when the step first executes. Direct, <code>startAsync</code>, and nested starts all use the definition's version. A child uses its own, independent of the parent.</td><td>n/a</td></tr>
+      <tr><td><code>step.journal.getVersion()</code></td><td>While replaying, the version stamped on the <em>next</em> recorded step. At the frontier, the current definition's <code>version</code>. Steps recorded before this feature read as 0.</td><td>Yes, same answer on first run and every replay at the same point</td></tr>
+      <tr><td><code>step.journal.getStepCount()</code></td><td>Step calls made so far, including pending calls and entries skipped with <code>consumeNext()</code>. Shared across <code>withOptions()</code> contexts, unaffected by executor batching or pool capacity.</td><td>Yes</td></tr>
+      <tr><td><code>step.journal.consumeNext(name?)</code></td><td>Skip the next recorded entry without issuing a step call. Returns the entry with its recorded <code>args</code> and a required <code>result</code> (success, failure, or cancellation). Throws at the frontier and on a name mismatch. Nothing re-runs; history is preserved.</td><td>Yes, when gated on replay</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <h3>The canonical example</h3>
+  <pre><code class="ts">export const scrapeAll = workflow.define({
+  args: { urls: v.array(v.string()) },
+  version: 2, // bump when making a breaking change; defaults to 0
+  handler: async (step, { urls }) => {
+    for (const url of urls) {
+      // Steps recorded by v1 used different args. Check every iteration so
+      // new steps at the frontier get normal validation.
+      const lenientStep =
+        step.journal.getVersion() < 2
+          ? step.withOptions({ unstableArgs: true })
+          : step;
+      await pool.enqueueAction(lenientStep, internal.scrape.page, { url });
+    }
+  },
+});</code></pre>
+  <p>And the removal case, which also works for steps issued by a library you do not control:</p>
+  <pre><code class="ts">if (step.journal.getVersion() < 2) {
+  // v1 recorded a step here that v2 code no longer performs.
+  const skipped = await step.journal.consumeNext("scrapePool/lib:enqueue");
+  if (skipped.result.kind !== "success") {
+    // Apply the business policy for a historical failure or cancellation.
+  }
+}</code></pre>
+  <p>Existing tools complete the kit: per-call <code>{ name }</code> pins a step's recorded name across refactors, <code>unstableArgs</code> relaxes argument matching, and <code>restart(ctx, components.workflow, id)</code> re-runs the handler against intact history after you fix a bad migration.</p>
+</section>
+
+<!-- 3 -->
+<section id="model">
+  <h2>3. Mental model</h2>
+  <p class="sub">Three rules carry almost all of the safety.</p>
+  <div class="two">
+    <div class="card">
+      <h4>Rule 1. <code>getVersion()</code> behaves like <code>Date.now()</code></h4>
+      <p>It answers for the <em>current replay position</em>, not for the workflow. During replay it reads the stamp on the next recorded step. At the frontier it reads the live definition. The same mechanism already powers deterministic <code>Date.now()</code> inside handlers.</p>
+      <p><strong>Consequence:</strong> read it immediately before the step group it protects. Reading after an <code>await</code> describes the step <em>after</em> that await. Caching it at the top of the handler is the one pattern that breaks.</p>
+    </div>
+    <div class="card">
+      <h4>Rule 2. A stamp says who <em>executed</em>, not which branch ran</h4>
+      <p>When v2 code takes the legacy branch for a workflow paused mid-group, the remaining legacy steps execute at the frontier and are stamped <code>@2</code>. History like <code>reserve@1, charge@2</code> is normal and correct.</p>
+      <p><strong>Consequence:</strong> old step functions must stay deployed until old histories drain, and a later v3 must not assume every <code>@2</code> entry came from the v2 code path.</p>
+    </div>
+    <div class="card">
+      <h4>Rule 3. Scope a gate to the atomic group, not to a single call</h4>
+      <p>If two calls changed together (merge, split, reorder), put the whole old group inside one branch. A gate per call lets a workflow that finished <code>a</code> but not <code>b</code> run the combined <code>ab</code> next, duplicating work with no error.</p>
+      <p><strong>Consequence:</strong> the brief's instinct to narrow version checks to single calls is the unsafe direction. Group scope is the safe unit.</p>
+    </div>
+    <div class="card">
+      <h4>Rule 4. Replay success is not business correctness</h4>
+      <p>Replay compares name, kind, and args. It does not know that a stored receipt for $10 is wrong for a request of $20, that a renamed step is a different implementation, or that two entries were never consumed before the handler returned.</p>
+      <p><strong>Consequence:</strong> test migrations by asserting effects, not status. Recovery exists: a bad migration fails loudly with the journal intact, and <code>restart(id)</code> resumes after a code fix.</p>
+    </div>
+  </div>
+  <h3>Reading a journal</h3>
+  <p>A workflow started on v1, paused after <code>reserve</code>, resumed on v2 which took the legacy branch, then paused again. Hover-free: the numbers under each cursor position are what <code>getVersion()</code> returns there.</p>
+  <div class="journal" aria-label="Example journal">
+    <span class="entry v1">reserve <span class="v">@1</span></span>
+    <span class="entry v2">charge <span class="v">@2</span></span>
+    <span class="entry v2">notify <span class="v">@2</span></span>
+    <span class="frontier">▸ frontier → getVersion() = live version (3 after the next deploy)</span>
+  </div>
+  <p>Before <code>reserve</code>: 1. Before <code>charge</code>: 2, even though that step was the legacy path. Before <code>notify</code>: 2. After the last entry: whatever is deployed now.</p>
+</section>
+
+<!-- 4 -->
+<section id="simulator">
+  <h2>4. Replay simulator</h2>
+  <p class="sub">Pick a code change, a migration strategy, and where the v1 workflow was paused. The simulator runs the positional replay model and shows what executed and what the journal looks like afterwards.</p>
+  <div class="sim" id="sim">
+    <div class="controls">
+      <div><label for="sim-scenario">Code change</label><select id="sim-scenario"></select></div>
+      <div><label for="sim-strategy">Migration strategy</label><select id="sim-strategy"></select></div>
+      <div id="sim-pauses"></div>
+    </div>
+    <div class="body">
+      <div class="code-col">
+        <h5>Old code</h5>
+        <pre><code class="ts" id="sim-old"></code></pre>
+        <div id="sim-mid"></div>
+        <h5 style="margin-top:14px">New code</h5>
+        <pre><code class="ts" id="sim-new"></code></pre>
+      </div>
+      <div class="out-col">
+        <div id="sim-verdict" class="verdict"></div>
+        <div id="sim-deploys"></div>
+      </div>
+    </div>
+  </div>
+  <p class="sim-note">The model: each <code>step.run*</code> call matches the next journal entry by name or executes at the frontier and records a new entry stamped with the live version. <code>consumeNext</code> advances past one entry. Pauses happen between completed steps. The real runtime also compares kind and args and handles in-progress entries; those details do not change the verdicts shown here, and the full behavior is covered by the scenario suites in <a href="#testing">section 11</a>.</p>
+</section>
+
+<!-- 5 -->
+<section id="recipes">
+  <h2>5. Recipes</h2>
+  <p class="sub">Tested shapes for each kind of change, ordered from trivial to subtle.</p>
+  <div class="tabs" id="recipe-tabs" role="tablist"></div>
+  <div id="recipe-panels"></div>
+</section>
+
+<!-- 6 -->
+<section id="gotchas">
+  <h2>6. Gotchas</h2>
+  <p class="sub">What the API cannot see, and what silently succeeds when it should not.</p>
+  <div class="gotchas">
+    <div class="gotcha"><div class="n">G1 · mental model</div><h4>Never cache <code>getVersion()</code> at the top</h4><p>A workflow that ran under v1, resumed under v2, and replays under v3 has mixed stamps. One read at the top describes only the first step. Gate locally.</p><span class="badge b-bad">Silent until v3</span></div>
+    <div class="gotcha"><div class="n">G2 · mental model</div><h4>Per-call gates duplicate work on merges</h4><p>Finished <code>a</code>, not <code>b</code>, then deploy a merge with a gate per call: the second gate sees the frontier and runs <code>ab</code>. No error. Gate the group.</p><span class="badge b-bad">Silent</span></div>
+    <div class="gotcha"><div class="n">G3 · mental model</div><h4>Return-shape changes need the read <em>before</em> the call</h4><p>Replay hands back the old value with no type error. If a dependent step is at the frontier, a read after the <code>await</code> says the live version and you normalize wrongly.</p><span class="badge b-bad">Silent</span></div>
+    <div class="gotcha"><div class="n">G4 · operational</div><h4>Old step functions must stay deployed until drained</h4><p>Workflows paused before or on a step, including ones already queued in the workpool, fail if the function disappears. Stamps do not pin code.</p><span class="badge b-warn">Loud, at a bad time</span></div>
+    <div class="gotcha"><div class="n">G5 · operational</div><h4>Workflow <code>args</code> must stay backward compatible</h4><p>Stored args are re-validated on every resume, including <code>startAsync</code> workflows that never ran. New fields must be optional. Nothing in the handler can fix this.</p><span class="badge b-warn">Loud</span></div>
+    <div class="gotcha"><div class="n">G6 · operational</div><h4>Never rename or move a workflow export with runs in flight</h4><p>The stored function handle is by name. The workflow is marked failed with "no such export". Recover by aliasing the old name and calling <code>restart()</code>.</p><span class="badge b-warn">Loud</span></div>
+    <div class="gotcha"><div class="n">G7 · operational</div><h4>You cannot find in-flight workflows below version N</h4><p>The workflow record stores its version, but <code>list()</code> and <code>listByName()</code> do not expose it and there is no index. Nobody can tell when an old branch is deletable.</p><span class="badge b-info">Gap</span></div>
+    <div class="gotcha"><div class="n">G8 · matching</div><h4><code>consumeNext</code> inside <code>Promise.all</code> is positional</h4><p>Put it in the exact slot the removed call occupied. If a consume mismatch and an executor mismatch race, the surfaced error can blame a neighboring step.</p><span class="badge b-warn">Misleading error</span></div>
+    <div class="gotcha"><div class="n">G9 · matching</div><h4>Names are compatibility promises</h4><p>Matching compares name, kind, and args, not the function handle. Reusing a name returns output from a different implementation. <code>unstableArgs</code> returns the receipt for $10 against a request for $20.</p><span class="badge b-bad">Silent</span></div>
+    <div class="gotcha"><div class="n">G10 · matching</div><h4>Early return hides unconsumed history</h4><p>A handler that returns before replaying every entry succeeds. There is no exhaustion check at completion, so missing compensation goes unnoticed.</p><span class="badge b-bad">Silent</span></div>
+    <div class="gotcha"><div class="n">G11 · scheduling</div><h4>Versioning is not idempotency</h4><p>A retried action can commit an effect on attempt one, lose the response, and commit again under new code on attempt two. Use a stable business key across attempts.</p><span class="badge b-warn">Orthogonal</span></div>
+    <div class="gotcha"><div class="n">G12 · scheduling</div><h4>Children evolve independently</h4><p>A parent at v1 can see its child resume on a v2 implementation and return a changed result. Preserve the parent/child contract or pass a contract in the child's args.</p><span class="badge b-warn">Design choice</span></div>
+    <div class="gotcha"><div class="n">G13 · pending work</div><h4>Removing a pending wait does not wake it</h4><p>The handler short-circuits while any step is pending. Deleting an event wait from source does nothing until the old wait resolves or you cancel and restart.</p><span class="badge b-info">Gap</span></div>
+    <div class="gotcha"><div class="n">G14 · free</div><h4>These changes need no version bump</h4><p>Scheduling options, retry config, sleep duration, and swapping a mutation for an action with the same name and args. Only name, kind, and args are compared.</p><span class="badge b-ok">Free</span></div>
+  </div>
+</section>
+
+<!-- 7 -->
+<section id="scorecard">
+  <h2>7. Scorecard</h2>
+  <p class="sub">How cleanly each kind of change can be navigated with the API as proposed. Verdicts come from two independent scenario suites, 87 and 97 tests, both run against the real runtime through <code>convex-test</code>.</p>
+  <div class="callout">
+    <p><strong>Two reviews, one conclusion, different emphasis.</strong> Review A scored by category: 4/5 for adapting individual calls, 2/5 for structural migrations across several releases, 1/5 for preserving an old step <em>implementation</em> automatically. Review B scored per scenario and found every code-shape change navigable, with difficulty concentrated in the <code>getVersion()</code> mental model and four operational gaps. They agree on every recipe below. They weigh the mixed-stamp history that a group-gated merge leaves behind differently: A calls it a trap for the next release, B calls it expected behavior to document. Both views appear in the notes.</p>
+  </div>
+  <div class="filters" id="score-filters" style="display:flex;gap:6px;flex-wrap:wrap;margin:12px 0"></div>
+  <div class="table-wrap"><table id="score-table">
+    <thead><tr><th>Change</th><th>What you write</th><th>Verdict</th><th>Ergonomics</th><th>Temporal patching</th><th>Notes</th></tr></thead>
+    <tbody></tbody>
+  </table></div>
+  <p style="margin-top:12px;font-size:14px;color:var(--fg-soft)"><strong>Verdicts:</strong> <span class="badge b-ok">safe</span> passes at every pause point with a gate-local check. <span class="badge b-warn">needs care</span> safe only with a non-obvious rule or extra bookkeeping. <span class="badge b-bad">not fixable in handler</span> the API cannot help; an operational rule is required. <strong>Ergonomics</strong> is how much migration code obscures the business logic. <strong>Temporal patching</strong> is the equivalent effort using <code>patched(id)</code>, inferred from Temporal's documented model, not measured.</p>
+</section>
+
+<!-- 8 -->
+<section id="tradeoffs">
+  <h2>8. Trade-offs in the design</h2>
+  <p class="sub">What was chosen, what it buys, and what it costs.</p>
+
+  <h3>Numeric version stamps instead of named patch markers</h3>
+  <div class="two">
+    <div class="card"><h4>Why this</h4><ul>
+      <li>Zero extra journal entries. A read of <code>getVersion()</code> writes nothing.</li>
+      <li>One declaration site. Bumping <code>version</code> is a single edit; the stamp propagates through every start path.</li>
+      <li>Reuses the existing <code>Date.now()</code> machinery, so the determinism argument is already proven.</li>
+      <li>Fits loops and library-issued steps where there is no natural place for a marker.</li>
+    </ul></div>
+    <div class="card"><h4>What it costs</h4><ul>
+      <li>No durable branch decision. The same stamp can mean "v2 code path" or "v2 executing the legacy path".</li>
+      <li>Capture-once is unsafe across multi-version histories. Named markers would make it safe.</li>
+      <li>Unrelated changes shipped together share one number. Two teams cannot evolve two regions independently without coordinating the bump.</li>
+      <li>Histories are not self-describing; an operator reading a journal cannot see which path a workflow took.</li>
+    </ul></div>
+  </div>
+  <p>A userland <code>patched(id)</code> exists in the recipes and the gap closes. Shipping it natively is the top follow-up. The two are complementary: stamps for loops, arg tweaks, and library calls; markers for structural regions.</p>
+
+  <h3>Positional matching instead of id-keyed memoization</h3>
+  <p>Inngest memoizes by step id, so inserting or removing a step with stable ids is free. The workflow component matches by position, with name, kind, and args as a check. Positional matching needs no id discipline, catches accidental reorders, and makes <code>Promise.all</code> deterministic without extra bookkeeping. Its cost is exactly this page: every structural edit is a migration. The executor comment already notes id- or name-keyed fallback as a future direction. It would remove the need for versioning in insert, remove, reorder, and parallel-removal cases, at the price of duplicate-name ambiguity in loops.</p>
+
+  <h3><code>consumeNext</code> advances the cursor; it does not rewrite history</h3>
+  <p>The entry stays in the journal, so every future replay must consume it again, and the migration branch must stay in code until those workflows finish. The alternative, deleting or rewriting entries, would be a one-way admin action that destroys the evidence of what ran. Keeping history immutable means <code>restart()</code> always has something intact to replay. The cost is that cleanup is a code-removal exercise with no built-in signal for when it is safe, which is gotcha G7.</p>
+
+  <h3>Throwing at the frontier instead of returning <code>undefined</code></h3>
+  <p>A <code>consumeNext</code> that reached live execution almost always indicates an ungated call, so failing loudly is the right default. But it forces anyone who wants "consume if present" semantics, including the <code>patched</code> helper, into a try/catch that sniffs the error string. A <code>peekNext()</code> or <code>isReplaying()</code> would preserve the strict default and remove the sniffing.</p>
+
+  <h3>No exhaustion check when the handler returns</h3>
+  <p>Allowing a handler to return with unconsumed history keeps early-return refactors and administrative truncation possible. It also hides a class of migration mistakes. A check that rejects completion with unread history unless explicitly acknowledged would make accidental truncation observable.</p>
+
+  <h3>Accepting the single-deployment constraint</h3>
+  <p>The honest comparison is that pinned worker versioning or run-level version locking would make this entire page disappear, at the cost of hosting several versions of every function until old runs drain. Convex does not do that, and the component does not try to emulate it. In exchange, you can hot-fix an in-flight workflow, which the pinned models cannot do without a separate reset step.</p>
+</section>
+
+<!-- 9 -->
+<section id="competitive">
+  <h2>9. Competitive analysis</h2>
+  <p class="sub">The same problem solved four ways.</p>
+  <div class="table-wrap"><table class="cmp">
+    <thead><tr><th></th><th>Convex workflow (this PR)</th><th>Temporal patching</th><th>Temporal worker versioning</th><th>Trigger.dev</th><th>Inngest</th></tr></thead>
+    <tbody>
+      <tr><td>Core mechanism</td><td>Numeric version stamped on steps; handler branches on the stamp at the replay cursor</td><td><code>patched(id)</code> writes a named marker into history; replay branches on its presence</td><td>Run pinned to the worker build it started on; new builds serve new runs</td><td>Run locked to the deployment version it started on; never replays</td><td>Steps memoized by step id; code shape mostly irrelevant</td></tr>
+      <tr><td>Unit of change identity</td><td>One number per definition</td><td>One string per change</td><td>Deployment build id</td><td>Deployment version</td><td>Step id</td></tr>
+      <tr><td>Where the decision lives</td><td>Derived at read time from the next stamp</td><td>Durable in history</td><td>On the run</td><td>On the run</td><td>Per step</td></tr>
+      <tr><td>Insert / remove / reorder</td><td>Gate-local check or <code>consumeNext</code></td><td><code>patched</code> branch</td><td>Nothing</td><td>Nothing</td><td>Nothing if ids are stable</td></tr>
+      <tr><td>Merge two calls</td><td>Group-gated branch; old functions stay deployed</td><td>Same shape; boolean reusable later in handler</td><td>Nothing</td><td>Nothing</td><td>New id; old steps orphaned</td></tr>
+      <tr><td>Mixed-version history (v1→v2→v3)</td><td>Safe only with gate-local reads</td><td>Safe; markers are per change</td><td>Does not arise</td><td>Does not arise</td><td>Does not arise</td></tr>
+      <tr><td>Hot-fix an in-flight run</td><td>Yes, next replay uses new code</td><td>Yes</td><td>No, without reset</td><td>No</td><td>Yes</td></tr>
+      <tr><td>Cleanup observability</td><td>Gap: no version in <code>list()</code></td><td><code>TemporalChangeVersion</code> search attribute, UI filter</td><td>Per-build run counts</td><td>Per-version run counts</td><td>n/a</td></tr>
+      <tr><td>Replay testing</td><td>Write a pause/swap/finish harness with <code>convex-test</code></td><td>Shipped replayer over exported histories</td><td>n/a</td><td>n/a</td><td>n/a</td></tr>
+      <tr><td>Requires hosting several code versions</td><td>No</td><td>No</td><td>Yes</td><td>Yes</td><td>No</td></tr>
+      <tr><td>Shared gotchas</td><td colspan="5">Workflow input compatibility, deleted step/activity functions, renamed workflow types, and the fact that no engine can undo a half-finished effectful transaction.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Temporal</h3>
+  <p>Temporal offers both mechanisms. Its current default recommendation is <strong>Worker Versioning with pinned workflows</strong>: an execution stays on the build it started on, so ordinary rollouts need no compatibility branches. That keeps old deployments operational and does not move old executions to new behavior. For <strong>in-place evolution</strong>, <code>patched("merge-reserve-charge")</code> gives a named, history-backed branch decision with a documented patch → deprecate → remove lifecycle, and <code>deprecatePatch</code> for the cleanup phase.</p>
+  <pre><code class="ts">if (patched("merge-reserve-charge")) {
+  await reserveAndCharge();
+} else {
+  await reserve();
+  await charge();
+}</code></pre>
+  <p>Scenario by scenario, patching is equal effort to this PR for inserts, removes, splits, reorders, arg changes, loops, events, and recovery. It is materially easier for multi-version histories, where id-keyed markers make capture-once safe, and for cleanup, where a search attribute answers "which runs still predate this change". The same silent return-shape failure, payload compatibility rules, and "activity must still be registered" constraints exist there. Temporal's reset is roughly equivalent to <code>restart()</code>, and arguably more complex.</p>
+
+  <h3>Trigger.dev</h3>
+  <p>Each run is locked to the version it started on, retries use that version, and runs never replay. Child runs started with trigger-and-wait inherit the parent's version. Migration work is zero. The flip side: you cannot hot-fix an in-flight run, and the dashboard "Replay" creates a <em>new</em> run on the current version rather than migrating a partially completed transaction. The model depends on hosting multiple immutable deployments, which is not reachable in Convex's architecture but frames the trade: the single-deployment model is what forces replay-time patching.</p>
+
+  <h3>Inngest</h3>
+  <p>Inngest memoizes step results by step id rather than by position. With stable ids, insert and remove are free, and reorder usually is. The cost is id discipline: loops need unique ids, duplicate ids silently return the wrong memoized result, and a renamed id is a removed step. The workflow component's executor leaves the door open to a name-keyed fallback, which would import this benefit for the common structural cases.</p>
+
+  <div class="callout ok">
+    <p><strong>Net assessment.</strong> With pinning or version locking, none of this work exists, at the cost of running old code until it drains. With patching, Temporal is about one complexity tier better for multi-call regions and successive independent changes. A native <code>patched(id)</code> plus a version field on <code>list()</code> would close those two gaps and leave the Convex component at parity for in-place migration, while keeping the hot-fix capability the pinned models lack. No engine makes a half-finished effectful cutover automatic.</p>
+  </div>
+</section>
+
+<!-- 10 -->
+<section id="followups">
+  <h2>10. Proposed follow-ups</h2>
+  <p class="sub">Ranked by how much migration pain each removes, merged from both reviews.</p>
+  <ol class="rank">
+    <li><div><b>Ship <code>step.journal.patched(id)</code> natively</b><p>A durable boolean keyed by change id, recorded as a marker entry with no scheduling and no function handle. Removes the "branch again before the second call" awkwardness, makes capture-once safe on mixed histories, and makes journals self-describing. Pair it with <code>deprecatePatch(id)</code> for the cleanup phase. Must be designed for histories without markers; adding a normal step breaks replay.</p></div></li>
+    <li><div><b>Add <code>peekNext()</code> or <code>isReplaying()</code></b><p>Lets conditional consumes and the patched helper avoid sniffing the frontier error string, while keeping <code>consumeNext</code> strict by default.</p></div></li>
+    <li><div><b>Expose <code>version</code> on listed workflows and index it</b><p><code>list()</code> and <code>listByName()</code> should return the version, with an index or a <code>listInProgress({ name, versionBelow })</code> query, so teams can tell when old branches are deletable.</p></div></li>
+    <li><div><b>Make the positional contract unmistakable in the API</b><p>Either rename toward something positional like <code>nextStepVersion()</code>, or keep the name and make the first README example gate-local with a "do not cache" callout and a note that a read after <code>await</code> describes the next step.</p></div></li>
+    <li><div><b>Ship the pause / swap / finish test harness from <code>@convex-dev/workflow/test</code></b><p>Every user migrating a workflow needs it, it is not trivial to write with parallel groups and scheduler stepping, and Temporal ships a replayer for exactly this reason.</p></div></li>
+    <li><div><b>Consider an exhaustion check at handler completion</b><p>Reject completion with unread history unless explicitly acknowledged, so accidental truncation is observable while administrative truncation stays possible.</p></div></li>
+    <li><div><b>Improve error attribution in parallel groups</b><p>Surface the first rejection deterministically or append "a consumeNext also failed" so <code>Promise.all</code> mismatches point at the right step.</p></div></li>
+    <li><div><b>Document scheduling-boundary contracts</b><p>Versioned function references or a <code>contract</code> argument for queued steps, child entrypoint contracts, drain requirements, and retry idempotency. A single-call version helper cannot solve these.</p></div></li>
+  </ol>
+</section>
+
+<!-- 11 -->
+<section id="testing">
+  <h2>11. How it was tested</h2>
+  <p class="sub">Two independent scenario suites against the real runtime, plus the PR's own unit coverage.</p>
+  <div class="two">
+    <div class="card"><h4>Suite A: 87 scenarios</h4><p><code>src/client/workflowMigration.integration.test.ts</code>. Deployment matrices: all 27 three-position permutations of versions 1, 2, and 3 for the call-local argument adapter, ten monotone schedules each for insert/remove, split, and reorder, plus 30 targeted cases covering partial frontiers, repeated upgrades, blocked events, parallel execution, child evolution, semantic failures, result adapters, and queued or retried implementations. Effects are asserted in a table, not just workflow status. Expected failures are asserted too, so a passing test can document an unsupported migration.</p></div>
+    <div class="card"><h4>Suite B: 97 scenarios</h4><p><code>src/client/versionMigration.scenarios.test.ts</code>. Each scenario starts a v1 workflow, pauses while step <em>k</em> is in progress or before start, swaps in v2 code, and finishes. A log table records which step functions actually ran, so "safe" means completed with all-old or all-new work per changed group, never a mix. Covers S1–S23 from the scorecard including the multi-version trap, parallel removal, the userland <code>patched</code> helper, and recovery via <code>restart</code>.</p></div>
+  </div>
+  <h3>The harness</h3>
+  <p>Both suites use <code>defineTestApp</code> from <code>convex-test</code> with registered workflow and workpool components and a fresh effects database. Deployments replace registered module exports while retaining state. Pending work, journal entries, and callbacks come from executing the runtime; no component history is fabricated. Explicit event gates keep matrix boundaries stable, and separate fixtures exercise deployment windows between real calls and between action attempts.</p>
+  <pre><code class="ts">npm ci
+npx vitest run src/client/workflowMigration.integration.test.ts
+npx vitest run src/client/versionMigration.scenarios.test.ts</code></pre>
+  <div class="callout warn">
+    <p><strong>Dependency note.</strong> <code>defineTestApp</code> is not in a released <code>convex-test</code>. The dev dependency is pinned to an immutable preview build of the upstream test-app pull request. Move back to a release once it ships. No production dependency or runtime code changed for these tests.</p>
+  </div>
+  <h3>What the tests do not establish</h3>
+  <ul>
+    <li>Production guarantees about actions already executing inside a process during a deploy, real external services, or deployment atomicity.</li>
+    <li>Canceled outcomes, transaction resource failures, timer changes, workflow-input schema changes, and compensation protocols are not exhaustively covered.</li>
+    <li>The three-boundary matrices are exhaustive within their models, not a proof over all workflows or release histories.</li>
+    <li>Temporal and Trigger.dev scores are inferred from their documentation. The suites run Convex only.</li>
+  </ul>
+</section>
+
+<section id="sources">
+  <h2>Sources</h2>
+  <ul class="sources">
+    <li>PR #279, "feat: add workflow versioning and journal inspection", <a href="https://github.com/get-convex/workflow/pull/279">github.com/get-convex/workflow/pull/279</a></li>
+    <li>Component README, section "Versioning workflow code with <code>step.journal</code>" (<code>README.md</code> in this repository)</li>
+    <li>Review A writeup: <code>docs/workflow-migration-scorecard.md</code></li>
+    <li>Temporal versioning guide (TypeScript): <a href="https://docs.temporal.io/develop/typescript/versioning">docs.temporal.io/develop/typescript/versioning</a></li>
+    <li>Temporal <code>patched</code> API: <a href="https://typescript.temporal.io/api/namespaces/workflow#patched">typescript.temporal.io/api/namespaces/workflow#patched</a></li>
+    <li>Temporal worker versioning: <a href="https://docs.temporal.io/worker-versioning">docs.temporal.io/worker-versioning</a></li>
+    <li>Trigger.dev versioning: <a href="https://trigger.dev/docs/versioning">trigger.dev/docs/versioning</a> and deployment overview: <a href="https://trigger.dev/docs/deployment/overview">trigger.dev/docs/deployment/overview</a></li>
+    <li>Inngest steps and memoization: <a href="https://www.inngest.com/docs/features/inngest-functions/steps-workflows">inngest.com/docs/features/inngest-functions/steps-workflows</a></li>
+  </ul>
+  <footer>This page is a static, dependency-free HTML file. Judgments about ergonomics and comparative effort are engineering assessments from two review passes, not benchmarks.</footer>
+</section>
+</main>
+</div>
+
+<script>
+// ---------- syntax highlighting (tiny, dependency-free) ----------
+(function () {
+  const KW = /\b(const|let|var|if|else|for|of|in|await|async|return|function|export|import|from|throw|new|try|catch|true|false|undefined|null|typeof|while|switch|case|break|default|class|extends|interface|type|as|readonly)\b/g;
+  function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+  function hl(src) {
+    let out = "", i = 0;
+    const re = /(\/\/[^\n]*)|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_$][\w$]*)(?=\()/g;
+    let m;
+    while ((m = re.exec(src))) {
+      out += esc(src.slice(i, m.index)).replace(KW, '<span class="kw">$1</span>');
+      if (m[1]) out += '<span class="com">' + esc(m[1]) + '</span>';
+      else if (m[2]) out += '<span class="str">' + esc(m[2]) + '</span>';
+      else if (m[3]) out += '<span class="num">' + esc(m[3]) + '</span>';
+      else if (m[4]) out += KW.test(m[4]) ? '<span class="kw">' + m[4] + '</span>' : '<span class="fn">' + m[4] + '</span>';
+      KW.lastIndex = 0;
+      i = re.lastIndex;
+    }
+    out += esc(src.slice(i)).replace(KW, '<span class="kw">$1</span>');
+    return out;
+  }
+  window.__hl = function (el) { el.innerHTML = hl(el.textContent); };
+  document.querySelectorAll("pre code.ts").forEach(window.__hl);
+})();
+
+// ---------- recipes ----------
+const RECIPES = [
+  { id: "insert", title: "Insert a step", verdict: ["ok", "safe"], ergo: "low", code:
+`// v1 ran: fetch → store. v2 adds a validation step between them.
+export const ingest = workflow.define({
+  args: { url: v.string() },
+  version: 2,
+  handler: async (step, { url }) => {
+    const raw = await step.runAction(internal.ingest.fetch, { url });
+    // Gate right before the inserted call. At the frontier of a v1 run this
+    // reads 2, so the new step runs for workflows that had not reached it.
+    if (step.journal.getVersion() >= 2) {
+      await step.runMutation(internal.ingest.validate, { raw });
+    }
+    await step.runMutation(internal.ingest.store, { raw });
+  },
+});`,
+    notes: "Naive code without the gate fails with a clear mismatch error on v1 histories that already recorded store. Appending at the very end needs no gate at all: the frontier always sees new code." },
+  { id: "remove", title: "Remove a step", verdict: ["ok", "safe"], ergo: "low", code:
+`// v1 ran: fetch → enrich → store. v2 drops enrich.
+handler: async (step, { url }) => {
+  const raw = await step.runAction(internal.ingest.fetch, { url });
+  if (step.journal.getVersion() < 2) {
+    // Replay past the recorded enrich without re-running it. Name it so a
+    // wrong position fails loudly instead of shifting every later match.
+    const old = await step.journal.consumeNext("ingest:enrich");
+    if (old.result.kind !== "success") {
+      throw new Error("Cannot migrate a run whose enrich step failed");
+    }
+  }
+  await step.runMutation(internal.ingest.store, { raw });
+},`,
+    notes: "Consumption moves the cursor; it does not undo the effect, delete the entry, or throw the recorded failure for you. Recorded failures and cancellations come back in result without throwing, which is the right default for applying a business policy." },
+  { id: "merge", title: "Merge two steps into one", verdict: ["warn", "needs care"], ergo: "medium", code:
+`// v1 ran: reserve → charge. v2 replaces both with reserveAndCharge.
+// Policy A (simplest): once a run entered the old region, finish it there.
+if (step.journal.getVersion() < 2) {
+  await step.runMutation(internal.order.reserve, args);
+  await step.runMutation(internal.order.charge, args);
+} else {
+  await step.runMutation(internal.order.reserveAndCharge, args);
+}
+
+// Policy B: consume old history and switch to the new path at the frontier.
+// Every partial state must be handled explicitly.
+let reserved = false, charged = false;
+if (step.journal.getVersion() < 2) {
+  const old = await step.journal.consumeNext("order:reserve");
+  if (old.result.kind !== "success") throw new Error("Reservation failed");
+  reserved = true;
+}
+if (step.journal.getVersion() < 2) {           // re-check: the first
+  const old = await step.journal.consumeNext("order:charge"); // consume may have
+  if (old.result.kind !== "success") throw new Error("Charge failed"); // hit the frontier
+  charged = true;
+}
+if (!charged) {
+  if (reserved) await step.runMutation(internal.order.chargeRemainder, args);
+  else await step.runMutation(internal.order.reserveAndCharge, args);
+}`,
+    notes: "One branch around both old calls is safe: the recorded reserve anchors future replays and a run paused after reserve finishes charge in the old branch, stamped @2. Two things are unsafe: a gate per call (runs reserve, then reserveAndCharge, no error) and one gate around two consumes (the second consume hits the frontier when only reserve was recorded). Policy A requires old step functions to stay deployed. Policy B assumes the only pre-v2 histories are prefixes of reserve, charge. A later v3 must not assume every @2 entry is a reserveAndCharge." },
+  { id: "split", title: "Split or reorder steps", verdict: ["ok", "safe"], ergo: "low", code:
+`// v1 ran: processAll. v2 splits it into prepare → finalize.
+if (step.journal.getVersion() < 2) {
+  await step.runMutation(internal.job.processAll, args);
+} else {
+  await step.runMutation(internal.job.prepare, args);
+  await step.runMutation(internal.job.finalize, args);
+}
+
+// v1 ran: a → b. v2 runs b → a. Same shape: gate the whole group.
+if (step.journal.getVersion() < 2) {
+  await step.runMutation(internal.job.a, args);
+  await step.runMutation(internal.job.b, args);
+} else {
+  await step.runMutation(internal.job.b, args);
+  await step.runMutation(internal.job.a, args);
+}`,
+    notes: "Keep the whole old group inside one branch. For a run paused mid-region, the old branch finishes at the frontier. Reordering parallel calls is the harder variant: Promise.all does not make matching order-independent, so historical submission order must be preserved even when the effects commute." },
+  { id: "args", title: "Change a step's arguments", verdict: ["ok", "safe"], ergo: "low", code:
+`// Option 1: branch on the args. Read the version in the same expression.
+await step.runMutation(
+  internal.billing.charge,
+  step.journal.getVersion() < 2
+    ? { amount }                       // what v1 recorded
+    : { amount, currency: "USD" },     // what v2 sends
+);
+
+// Option 2: relax matching for old entries. Only the args check is skipped;
+// name and kind are still validated. Replay returns the recorded result.
+const lenient = step.journal.getVersion() < 2
+  ? step.withOptions({ unstableArgs: true })
+  : step;
+await lenient.runMutation(internal.billing.charge, { amount, currency });
+
+// In a loop, check per iteration so steps at the frontier get strict matching.
+for (const item of items) {
+  const s = step.journal.getVersion() < 2 ? step.withOptions({ unstableArgs: true }) : step;
+  await s.runMutation(internal.billing.chargeItem, { item, currency });
+}`,
+    notes: "Both options pass every pause point. unstableArgs is the sharper tool: it will happily return a recorded receipt for $10 against a request for $20. Use it for shape changes, not for material business changes." },
+  { id: "return", title: "Change a step's return shape", verdict: ["warn", "needs care"], ergo: "medium", code:
+`// v1's receipt step returned a string. v2 returns { text, id }.
+// Read the version BEFORE the call. After the await, the cursor has moved,
+// and if the next step is at the frontier you'd read the live version.
+const version = step.journal.getVersion();
+const receipt =
+  version < 2
+    ? { text: await step.runMutation(internal.billing.receiptV1, args), id: null }
+    : await step.runMutation(internal.billing.receiptV2, args);
+
+await step.runMutation(internal.billing.email, { text: receipt.text });`,
+    notes: "The naive version is silently wrong: replay hands back the old string with no type error, and a read after the await can describe the wrong step. Keep receiptV1 deployed while v1 calls may still be queued. New TypeScript types do not transform stored results." },
+  { id: "rename", title: "Move or rename a step function", verdict: ["warn", "needs care"], ergo: "medium", code:
+`// internal.ingest.fetch moved to internal.sources.fetch. The recorded
+// name is "ingest:fetch". Pin it for old histories.
+await step.runAction(internal.sources.fetch, { url }, {
+  name: step.journal.getVersion() < 2 ? "ingest:fetch" : undefined,
+});
+
+// Better: pin names up front so a later move is free.
+await step.runAction(internal.sources.fetch, { url }, { name: "fetch-source" });`,
+    notes: "This is a ternary per call site, which is why pinning names when you first write a workflow is cheaper. Matching compares the name, not the function handle, so a renamed step with the same name returns output from a different implementation. Treat names as compatibility promises." },
+  { id: "parallel", title: "Remove a step from Promise.all", verdict: ["warn", "needs care"], ergo: "medium", code:
+`// v1 ran three in parallel: a, b, c. v2 drops b.
+const [ra, , rc] = await Promise.all([
+  step.runAction(internal.fan.a, args),
+  step.journal.getVersion() < 2
+    ? step.journal.consumeNext("fan:b")   // exact slot b occupied
+    : Promise.resolve(undefined),
+  step.runAction(internal.fan.c, args),
+]);`,
+    notes: "consumeNext is positional like the rest of matching. A gate inside the array reads its own slot correctly. If the consume is in the wrong slot, a consume mismatch and an executor mismatch race and the surfaced error can blame a neighboring step. The PR documentation steers you to consume sequentially before building a parallel batch when you can." },
+  { id: "multi", title: "Mixed-version histories (v1 → v2 → v3)", verdict: ["warn", "needs care"], ergo: "high (conceptual)", code:
+`// v2 changed b's args; v3 changed d's args. A run that started on v1,
+// resumed on v2, and now replays on v3 has stamps like a@1 b@2 c@2 d@3.
+
+// WRONG: one read at the top describes only the first recorded step.
+const v = step.journal.getVersion();          // 1, from a@1
+await step.runMutation(internal.x.a, args);
+await step.runMutation(internal.x.b, v < 2 ? oldArgs : newArgs); // sends old
+// … mismatch: history recorded b with newArgs under v2.
+
+// RIGHT: read at each gate.
+await step.runMutation(internal.x.a, args);
+await step.runMutation(internal.x.b,
+  step.journal.getVersion() < 2 ? oldArgs : newArgs);          // reads 2
+await step.runMutation(internal.x.c, args);
+await step.runMutation(internal.x.d,
+  step.journal.getVersion() < 3 ? oldDArgs : newDArgs);        // reads 3`,
+    notes: "This is the one scenario where the mental model costs real effort, and the one where Temporal's id-keyed markers are materially easier. The patched(id) helper in the next recipe makes capture-once safe here." },
+  { id: "patched", title: "Userland patched(id) helper", verdict: ["ok", "safe"], ergo: "low", code:
+`// Temporal-style durable branch decision, built on consumeNext plus an
+// inline no-op query. Returns true for new runs and runs that already
+// passed this point on new code; false for runs replaying old history.
+async function patched(step: WorkflowCtx, id: string): Promise<boolean> {
+  const name = \`patch:\${id}\`;
+  try {
+    await step.journal.consumeNext(name);
+    return true;                        // marker recorded: new path
+  } catch (e) {
+    if (!String(e).includes("live frontier")) return false; // old history
+  }
+  await step.runQuery(internal.noop.marker, { id }, { inline: true, name });
+  return true;                          // first execution: record the marker
+}
+
+// Usage: the boolean is durable, so it is safe to hold and reuse later.
+const merged = await patched(step, "merge-reserve-charge");
+if (merged) await step.runMutation(internal.order.reserveAndCharge, args);
+else {
+  await step.runMutation(internal.order.reserve, args);
+  await step.runMutation(internal.order.charge, args);
+}`,
+    notes: "Costs one small journal entry per patch point per run. The emulation sniffs the frontier error message; a native version would record a marker entry with no scheduling, expose a real peek, and add deprecatePatch(id) for cleanup. Histories become self-describing: a patch:merge-reserve-charge entry tells an operator which path a run took." },
+  { id: "queued", title: "Preserve the contract of queued steps", verdict: ["warn", "needs care"], ergo: "medium", code:
+`// The stamp does not pin code. A step queued under v1 runs whatever
+// implementation is live when the pool picks it up. Send the contract
+// with the arguments so the function can honor the old behavior.
+await step.runMutation(internal.billing.charge, {
+  contract: step.journal.getVersion() < 2 ? 1 : 2,
+  amount,
+});
+
+// In the step function, keep both contracts until old work has drained.
+export const charge = internalMutation({
+  args: { contract: v.optional(v.number()), amount: v.number() },
+  handler: async (ctx, { contract = 1, amount }) => {
+    if (contract === 1) return chargeV1(ctx, amount);
+    return chargeV2(ctx, amount);
+  },
+});`,
+    notes: "Reading the workflow version later cannot recover which binary ran. For already-queued calls that lack the field, make it optional and treat absence as the old contract. Do not add it to replayed calls whose recorded args lacked it. Versioning is not idempotency: a retried action can commit twice across a deploy." },
+  { id: "recover", title: "Recover from a bad migration", verdict: ["ok", "safe"], ergo: "none", code:
+`// A mismatch fails the workflow and leaves the journal intact.
+// Fix the handler, deploy, then restart. Nothing already recorded re-runs.
+await restart(ctx, components.workflow, workflowId);
+
+// If you renamed the export by mistake, alias the old name and restart.
+export const oldName = newName;
+
+// restart({ from }) truncates history from a step onward instead.
+// It does not undo external effects; treat replay from there as new work.
+await restart(ctx, components.workflow, workflowId, { from: "order:charge" });`,
+    notes: "This lowers the stakes of every other gotcha. The loud failures (insert, remove, reorder, deleted function, renamed export, incompatible args) are all recoverable this way. The silent ones (capture-once, per-call merge gate, return shape, unstableArgs on a material change, early return) are the ones to test for." },
+];
+
+(function () {
+  const tabs = document.getElementById("recipe-tabs");
+  const panels = document.getElementById("recipe-panels");
+  RECIPES.forEach((r, i) => {
+    const b = document.createElement("button");
+    b.textContent = r.title; b.setAttribute("role", "tab"); b.dataset.id = r.id;
+    if (i === 0) b.classList.add("active");
+    b.onclick = () => select(r.id);
+    tabs.appendChild(b);
+    const p = document.createElement("div");
+    p.className = "tab-panel" + (i === 0 ? " active" : ""); p.id = "recipe-" + r.id;
+    p.innerHTML = `<div class="recipe-meta"><span class="badge b-${r.verdict[0]}">${r.verdict[1]}</span><span class="badge b-mute">ergonomics: ${r.ergo}</span></div>
+      <pre><code class="ts"></code></pre><p style="margin-top:12px;font-size:14.5px;color:var(--fg-soft)">${r.notes}</p>`;
+    p.querySelector("code").textContent = r.code;
+    window.__hl(p.querySelector("code"));
+    panels.appendChild(p);
+  });
+  function select(id) {
+    tabs.querySelectorAll("button").forEach(b => b.classList.toggle("active", b.dataset.id === id));
+    panels.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("active", p.id === "recipe-" + id));
+  }
+})();
+
+// ---------- scorecard ----------
+const SCORE = [
+  { c: "Append a step at the end", w: "nothing", v: "ok", e: "none", t: "equal", n: "The frontier always sees new code." },
+  { c: "Insert a step in the middle", w: "<code>if (getVersion() >= 2)</code> right before it", v: "ok", e: "low", t: "equal", n: "Naive code fails with a clear mismatch." },
+  { c: "Remove a step", w: "<code>consumeNext(\"name\")</code> under a version gate", v: "ok", e: "low", t: "equal", n: "Wrong name fails loudly. Unnamed works but is fragile. Validate the recorded outcome." },
+  { c: "Merge two steps into one", w: "one gate before the pair, whole old pair inside", v: "warn", e: "medium", t: "easier for successive changes", n: "Per-call gates silently duplicate work. Old functions stay deployed. Review A: 2/5 because the resulting mixed stamps trap a later release. Review B: safe at every pause point." },
+  { c: "Split one step into two", w: "group-gated branch", v: "ok", e: "low", t: "equal", n: "Keep a stable first-entry anchor for the new region." },
+  { c: "Reorder sequential steps", w: "group-gated branch", v: "ok", e: "low", t: "equal", n: "Preserve historical order for an entered region." },
+  { c: "Reorder parallel steps", w: "preserve positional submission order", v: "warn", e: "medium", t: "slightly easier", n: "Promise.all does not make matching order-independent, even when effects commute." },
+  { c: "Change a step's args", w: "ternary on args or <code>withOptions({ unstableArgs })</code>", v: "ok", e: "low", t: "equal", n: "Error for naive code shows the args diff. unstableArgs can hide material changes." },
+  { c: "Change a step's return shape", w: "read <code>getVersion()</code> before the call, normalize after", v: "warn", e: "medium", t: "equal (same silent failure)", n: "Naive is silently wrong when the dependent step is at the frontier." },
+  { c: "Move or rename a step function", w: "<code>{ name: getVersion() < 2 ? \"old\" : undefined }</code>", v: "warn", e: "medium", t: "slightly easier", n: "Ternary per call site. Pin names up front instead." },
+  { c: "Change an event name or payload", w: "ternary on name; keep old decoder", v: "ok", e: "low", t: "equal", n: "" },
+  { c: "Change nested child args", w: "gate in parent", v: "ok", e: "low", t: "equal", n: "Child has its own version; parent's step args are what's compared." },
+  { c: "Loop body change mid-loop", w: "per-iteration gate", v: "ok", e: "low", t: "equal", n: "Capture-once is also safe here but keeps old args for all iterations." },
+  { c: "Remove a step from <code>Promise.all</code>", w: "<code>consumeNext</code> in the removed slot", v: "warn", e: "medium", t: "equal", n: "Mis-positioned consume: error may blame a neighboring step." },
+  { c: "Multi-version history (v1→v2→v3)", w: "gate-local reads at each gate", v: "warn", e: "high (conceptual)", t: "materially easier", n: "Capture-once breaks. Id-keyed markers fix it; see the patched recipe." },
+  { c: "Remove a step that failed and was caught", w: "<code>consumeNext</code>, inspect <code>result.kind</code>", v: "ok", e: "low", t: "equal", n: "Recorded failure is returned, not thrown." },
+  { c: "Scheduling options, retry, sleep duration, mutation→action", w: "nothing", v: "ok", e: "none", t: "equal", n: "Only name, kind, and args are compared." },
+  { c: "Queued or retried step implementation change", w: "pass a <code>contract</code> in args; keep both implementations", v: "warn", e: "medium", t: "same problem", n: "Review A: 1/5 automatically, 3/5 with explicit contracts. Stamps do not pin code." },
+  { c: "Upgrade parent and child together", w: "versioned child entrypoints or a contract in child args", v: "warn", e: "medium", t: "depends on routing", n: "Each child has its own history and definition." },
+  { c: "Roll back after new history exists", w: "retain adapters in every release", v: "warn", e: "medium", t: "same requirement", n: "Rolling back to a binary without adapters fails." },
+  { c: "Workflow <code>args</code> validator change", w: "make new fields optional", v: "bad", e: "n/a", t: "same gotcha", n: "Fails at every pause point including not-yet-started. Not fixable in handler code." },
+  { c: "Delete old step function in the same deploy", w: "don't; drain first", v: "bad", e: "n/a", t: "same gotcha", n: "Queued work cannot find the function." },
+  { c: "Rename a workflow export", w: "don't; alias + <code>restart()</code>", v: "bad", e: "n/a", t: "same gotcha", n: "Workflow marked failed: no such export. Loud and recoverable." },
+  { c: "Remove a pending wait", w: "resolve or cancel the old wait first", v: "bad", e: "n/a", t: "same gotcha", n: "Handler short-circuits while any step is pending." },
+  { c: "Know when old branches can be deleted", w: "no API", v: "bad", e: "n/a", t: "clear advantage (search attribute)", n: "list() omits version; no index." },
+  { c: "Recover from a mistake", w: "fix code, <code>restart(id)</code>", v: "ok", e: "none", t: "equal (reset)", n: "Journal preserved; nothing re-runs." },
+];
+(function () {
+  const tbody = document.querySelector("#score-table tbody");
+  const filters = document.getElementById("score-filters");
+  const labels = { ok: "safe", warn: "needs care", bad: "not fixable in handler" };
+  function render(f) {
+    tbody.innerHTML = "";
+    SCORE.filter(r => f === "all" || r.v === f).forEach(r => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `<td>${r.c}</td><td>${r.w}</td><td><span class="badge b-${r.v}">${labels[r.v]}</span></td><td>${r.e}</td><td>${r.t}</td><td style="color:var(--fg-soft)">${r.n}</td>`;
+      tbody.appendChild(tr);
+    });
+  }
+  [["all", "All"], ["ok", "Safe"], ["warn", "Needs care"], ["bad", "Not fixable in handler"]].forEach(([k, l], i) => {
+    const b = document.createElement("button"); b.textContent = `${l} (${k === "all" ? SCORE.length : SCORE.filter(r => r.v === k).length})`;
+    if (i === 0) b.classList.add("active");
+    b.onclick = () => { filters.querySelectorAll("button").forEach(x => x.classList.remove("active")); b.classList.add("active"); render(k); };
+    filters.appendChild(b);
+  });
+  render("all");
+})();
+
+// ---------- replay simulator ----------
+// A tiny positional replay engine. Programs are synchronous JS over `s`:
+//   s.run(name)      match next entry by name, or execute at the frontier
+//   s.ver()          version of next entry, or live version at the frontier
+//   s.consume(name)  advance past next entry; throws at frontier / mismatch
+class Pause extends Error {}
+function execute(program, journal, live, budget) {
+  // Returns { journal, executed, consumed, error, paused }
+  const j = journal.map(e => ({ ...e, consumed: false, isNew: false }));
+  let cursor = 0; const executed = []; let error = null; let paused = false;
+  const s = {
+    ver: () => cursor < j.length ? j[cursor].version : live,
+    run: (name) => {
+      if (cursor < j.length) {
+        const e = j[cursor];
+        if (e.name !== name) throw new Error(`Journal entry mismatch:\n  recorded "${e.name}" (step ${cursor + 1}, @${e.version})\n  code called "${name}"`);
+        cursor++; return;
+      }
+      if (budget !== Infinity && executed.length >= budget) throw new Pause();
+      executed.push(name);
+      j.push({ name, version: live, consumed: false, isNew: true }); cursor++;
+    },
+    consume: (name) => {
+      if (cursor >= j.length) throw new Error(`consumeNext: no recorded step to consume${name ? ` (expected "${name}")` : ""}. The workflow is at the live frontier.`);
+      const e = j[cursor];
+      if (name !== undefined && e.name !== name) throw new Error(`Journal entry mismatch: consumeNext (expected "${name}") found step "${e.name}" (step ${cursor + 1}) instead.`);
+      e.consumed = true; cursor++;
+    },
+  };
+  try { program(s); } catch (e) { if (e instanceof Pause) paused = true; else error = e.message; }
+  return { journal: j, executed, error, paused, cursor };
+}
+
+const SCENARIOS = [
+  {
+    id: "merge", title: "Merge two steps into one (reserve + charge → reserveAndCharge)",
+    versions: { 1: { code: `await step.runMutation(internal.order.reserve, args);
+await step.runMutation(internal.order.charge, args);
+await step.runMutation(internal.order.notify, args);`, fn: s => { s.run("reserve"); s.run("charge"); s.run("notify"); } } },
+    deploys: [{ version: 1, label: "v1 pause: steps completed before deploy", max: 2 }, { version: 2 }],
+    strategies: [
+      { id: "naive", title: "No gate (naive)", fn: s => { s.run("reserveAndCharge"); s.run("notify"); }, code: `await step.runMutation(internal.order.reserveAndCharge, args);
+await step.runMutation(internal.order.notify, args);` },
+      { id: "percall", title: "Gate per call (unsafe)", fn: s => { if (s.ver() < 2) s.run("reserve"); if (s.ver() < 2) s.run("charge"); else s.run("reserveAndCharge"); s.run("notify"); }, code: `if (step.journal.getVersion() < 2)
+  await step.runMutation(internal.order.reserve, args);
+if (step.journal.getVersion() < 2)
+  await step.runMutation(internal.order.charge, args);
+else
+  await step.runMutation(internal.order.reserveAndCharge, args);
+await step.runMutation(internal.order.notify, args);` },
+      { id: "group", title: "Gate the group (Policy A)", fn: s => { if (s.ver() < 2) { s.run("reserve"); s.run("charge"); } else s.run("reserveAndCharge"); s.run("notify"); }, code: `if (step.journal.getVersion() < 2) {
+  await step.runMutation(internal.order.reserve, args);
+  await step.runMutation(internal.order.charge, args);
+} else {
+  await step.runMutation(internal.order.reserveAndCharge, args);
+}
+await step.runMutation(internal.order.notify, args);` },
+      { id: "consume2", title: "One gate, two consumes (unsafe)", fn: s => { if (s.ver() < 2) { s.consume("reserve"); s.consume("charge"); } else s.run("reserveAndCharge"); s.run("notify"); }, code: `if (step.journal.getVersion() < 2) {
+  await step.journal.consumeNext("reserve");
+  await step.journal.consumeNext("charge");   // frontier if only reserve ran
+} else {
+  await step.runMutation(internal.order.reserveAndCharge, args);
+}
+await step.runMutation(internal.order.notify, args);` },
+      { id: "consumeB", title: "Consume + re-check (Policy B)", fn: s => { let r = false, c = false; if (s.ver() < 2) { s.consume("reserve"); r = true; } if (s.ver() < 2) { s.consume("charge"); c = true; } if (!c) { if (r) s.run("chargeRemainder"); else s.run("reserveAndCharge"); } s.run("notify"); }, code: `let reserved = false, charged = false;
+if (step.journal.getVersion() < 2) {
+  await step.journal.consumeNext("reserve"); reserved = true;
+}
+if (step.journal.getVersion() < 2) {   // re-check after the first consume
+  await step.journal.consumeNext("charge"); charged = true;
+}
+if (!charged) {
+  if (reserved) await step.runMutation(internal.order.chargeRemainder, args);
+  else await step.runMutation(internal.order.reserveAndCharge, args);
+}
+await step.runMutation(internal.order.notify, args);` },
+    ],
+    judge(all) {
+      const has = n => all.includes(n);
+      if (has("reserveAndCharge") && (has("reserve") || has("charge"))) return ["warn", "Duplicated work", "Both the old reserve/charge and the combined operation executed. Replay reported no error."];
+      if (has("reserveAndCharge") && has("chargeRemainder")) return ["warn", "Duplicated work", "Both chargeRemainder and the combined operation executed."];
+      return ["ok", "Safe", "Each run did either all-old or all-new work for the merged group."];
+    },
+  },
+  {
+    id: "insert", title: "Insert a step in the middle (fetch → store → notify becomes fetch → validate → store → notify)",
+    versions: { 1: { code: `await step.runAction(internal.ingest.fetch, args);
+await step.runMutation(internal.ingest.store, args);
+await step.runMutation(internal.ingest.notify, args);`, fn: s => { s.run("fetch"); s.run("store"); s.run("notify"); } } },
+    deploys: [{ version: 1, label: "v1 pause: steps completed before deploy", max: 2, defaultPause: 2 }, { version: 2 }],
+    strategies: [
+      { id: "gate", title: "Gate before the inserted call", fn: s => { s.run("fetch"); if (s.ver() >= 2) s.run("validate"); s.run("store"); s.run("notify"); }, code: `await step.runAction(internal.ingest.fetch, args);
+if (step.journal.getVersion() >= 2)
+  await step.runMutation(internal.ingest.validate, args);
+await step.runMutation(internal.ingest.store, args);
+await step.runMutation(internal.ingest.notify, args);` },
+      { id: "naive", title: "No gate (naive)", fn: s => { s.run("fetch"); s.run("validate"); s.run("store"); s.run("notify"); }, code: `await step.runAction(internal.ingest.fetch, args);
+await step.runMutation(internal.ingest.validate, args);
+await step.runMutation(internal.ingest.store, args);
+await step.runMutation(internal.ingest.notify, args);` },
+    ],
+    judge() { return ["ok", "Safe", "Replayed cleanly and finished."]; },
+  },
+  {
+    id: "remove", title: "Remove a step (fetch → enrich → store becomes fetch → store)",
+    versions: { 1: { code: `await step.runAction(internal.ingest.fetch, args);
+await step.runAction(internal.ingest.enrich, args);
+await step.runMutation(internal.ingest.store, args);`, fn: s => { s.run("fetch"); s.run("enrich"); s.run("store"); } } },
+    deploys: [{ version: 1, label: "v1 pause: steps completed before deploy", max: 2 }, { version: 2 }],
+    strategies: [
+      { id: "consume", title: "Gate + consumeNext(\"enrich\")", fn: s => { s.run("fetch"); if (s.ver() < 2) s.consume("enrich"); s.run("store"); }, code: `await step.runAction(internal.ingest.fetch, args);
+if (step.journal.getVersion() < 2)
+  await step.journal.consumeNext("enrich");
+await step.runMutation(internal.ingest.store, args);` },
+      { id: "naive", title: "No gate (naive)", fn: s => { s.run("fetch"); s.run("store"); }, code: `await step.runAction(internal.ingest.fetch, args);
+await step.runMutation(internal.ingest.store, args);` },
+      { id: "noguard", title: "consumeNext without a gate (unsafe)", fn: s => { s.run("fetch"); s.consume("enrich"); s.run("store"); }, code: `await step.runAction(internal.ingest.fetch, args);
+await step.journal.consumeNext("enrich");   // throws for new runs
+await step.runMutation(internal.ingest.store, args);` },
+    ],
+    judge() { return ["ok", "Safe", "Replayed past the removed entry without re-running it."]; },
+  },
+  {
+    id: "multi", title: "Mixed-version history (v2 changed b's args, v3 changed d's args)",
+    versions: {
+      1: { code: `await step.runMutation(internal.x.a, args);
+await step.runMutation(internal.x.b, oldArgs);
+await step.runMutation(internal.x.c, args);
+await step.runMutation(internal.x.d, oldDArgs);`, fn: s => { s.run("a"); s.run("b(old)"); s.run("c"); s.run("d(old)"); } },
+      2: { code: `await step.runMutation(internal.x.a, args);
+await step.runMutation(internal.x.b,
+  step.journal.getVersion() < 2 ? oldArgs : newArgs);
+await step.runMutation(internal.x.c, args);
+await step.runMutation(internal.x.d, oldDArgs);`, fn: s => { s.run("a"); s.run(s.ver() < 2 ? "b(old)" : "b(new)"); s.run("c"); s.run("d(old)"); } },
+    },
+    deploys: [{ version: 1, label: "v1 pause: steps completed before deploying v2", max: 3 }, { version: 2, label: "v2 pause: steps completed before deploying v3", max: 3 }, { version: 3 }],
+    strategies: [
+      { id: "local", title: "Gate-local reads", fn: s => { s.run("a"); s.run(s.ver() < 2 ? "b(old)" : "b(new)"); s.run("c"); s.run(s.ver() < 3 ? "d(old)" : "d(new)"); }, code: `await step.runMutation(internal.x.a, args);
+await step.runMutation(internal.x.b,
+  step.journal.getVersion() < 2 ? oldArgs : newArgs);
+await step.runMutation(internal.x.c, args);
+await step.runMutation(internal.x.d,
+  step.journal.getVersion() < 3 ? oldDArgs : newDArgs);` },
+      { id: "once", title: "Capture getVersion() once at the top (unsafe)", fn: s => { const v = s.ver(); s.run("a"); s.run(v < 2 ? "b(old)" : "b(new)"); s.run("c"); s.run(v < 3 ? "d(old)" : "d(new)"); }, code: `const v = step.journal.getVersion();   // describes only the first recorded step
+await step.runMutation(internal.x.a, args);
+await step.runMutation(internal.x.b, v < 2 ? oldArgs : newArgs);
+await step.runMutation(internal.x.c, args);
+await step.runMutation(internal.x.d, v < 3 ? oldDArgs : newDArgs);` },
+    ],
+    judge() { return ["ok", "Safe", "Every gate read the stamp for its own position."]; },
+  },
+];
+
+(function () {
+  const selS = document.getElementById("sim-scenario");
+  const selT = document.getElementById("sim-strategy");
+  const pauses = document.getElementById("sim-pauses");
+  const oldEl = document.getElementById("sim-old"), newEl = document.getElementById("sim-new"), midEl = document.getElementById("sim-mid");
+  const verdictEl = document.getElementById("sim-verdict"), deploysEl = document.getElementById("sim-deploys");
+  SCENARIOS.forEach(sc => { const o = document.createElement("option"); o.value = sc.id; o.textContent = sc.title; selS.appendChild(o); });
+  let scenario = SCENARIOS[0];
+  function fillStrategies() {
+    selT.innerHTML = "";
+    scenario.strategies.forEach(st => { const o = document.createElement("option"); o.value = st.id; o.textContent = st.title; selT.appendChild(o); });
+    // default to the interesting strategy: the second if present
+    if (scenario.strategies.length > 1) selT.value = scenario.strategies[1].id;
+    pauses.innerHTML = "";
+    scenario.deploys.slice(0, -1).forEach((d, i) => {
+      const wrap = document.createElement("div");
+      const defaultVal = d.defaultPause ?? Math.min(1, d.max);
+      wrap.innerHTML = `<label for="sim-pause-${i}">${d.label}</label><input type="range" id="sim-pause-${i}" min="0" max="${d.max}" value="${defaultVal}" /><div class="range-val" id="sim-pause-val-${i}"></div>`;
+      pauses.appendChild(wrap);
+      wrap.querySelector("input").addEventListener("input", run);
+    });
+  }
+  function journalHtml(j, finalVersion) {
+    if (!j.length) return '<div class="journal"><span class="frontier">▸ empty journal, frontier at step 1</span></div>';
+    return '<div class="journal">' + j.map(e => `<span class="entry v${Math.min(e.version, 3)}${e.consumed ? " consumed" : ""}${e.isNew ? " new" : ""}" title="${e.consumed ? "consumed by consumeNext" : e.isNew ? "executed in this deployment" : "replayed"}">${e.name} <span class="v">@${e.version}</span></span>`).join("") + `<span class="frontier">▸ frontier</span></div>`;
+  }
+  function run() {
+    const strategy = scenario.strategies.find(s => s.id === selT.value) || scenario.strategies[0];
+    oldEl.textContent = scenario.versions[1].code; window.__hl(oldEl);
+    const last = scenario.deploys[scenario.deploys.length - 1].version;
+    newEl.textContent = strategy.code; window.__hl(newEl);
+    midEl.innerHTML = "";
+    for (let v = 2; v < last; v++) {
+      if (scenario.versions[v]) {
+        midEl.innerHTML += `<h5 style="margin-top:14px">v${v} code</h5><pre><code class="ts"></code></pre>`;
+        const c = midEl.querySelectorAll("code"); const el = c[c.length - 1]; el.textContent = scenario.versions[v].code; window.__hl(el);
+      }
+    }
+    let journal = []; const all = []; let html = ""; let fatal = null;
+    scenario.deploys.forEach((d, i) => {
+      const isLast = i === scenario.deploys.length - 1;
+      const prog = isLast ? strategy.fn : scenario.versions[d.version].fn;
+      const budget = isLast ? Infinity : Number(document.getElementById(`sim-pause-${i}`).value);
+      if (!isLast) document.getElementById(`sim-pause-val-${i}`).textContent = budget === 0 ? "0 steps (not started yet)" : `${budget} step${budget > 1 ? "s" : ""} completed`;
+      if (fatal) return;
+      const res = execute(prog, journal, d.version, budget);
+      all.push(...res.executed);
+      html += `<div class="deploy"><h5>Deploy v${d.version}${isLast ? " (new code, runs to completion)" : ""}</h5>`;
+      const replayed = res.journal.slice(0, res.cursor).filter(e => !e.isNew && !e.consumed).map(e => e.name);
+      html += `<div class="t"><b>Replayed:</b> ${replayed.length ? replayed.join(", ") : "nothing"}</div>`;
+      const consumed = res.journal.filter(e => e.consumed).map(e => e.name);
+      if (consumed.length) html += `<div class="t"><b>Consumed:</b> ${consumed.join(", ")}</div>`;
+      html += `<div class="t"><b>Executed:</b> ${res.executed.length ? res.executed.join(", ") : "nothing"}${res.paused ? " · then paused" : ""}</div>`;
+      html += journalHtml(res.journal);
+      if (res.error) { html += `<div class="err">${res.error.replace(/</g, "&lt;")}</div>`; fatal = res.error; }
+      html += "</div>";
+      journal = res.journal.map(({ name, version }) => ({ name, version }));
+    });
+    deploysEl.innerHTML = html;
+    let v;
+    if (fatal) v = fatal.startsWith("consumeNext") || fatal.includes("mismatch") ? ["bad", "Workflow failed", "Loud failure. Journal intact; fix the code and restart(id)."] : ["bad", "Workflow failed", fatal];
+    else v = scenario.judge(all);
+    verdictEl.className = "verdict " + v[0];
+    verdictEl.innerHTML = `${v[0] === "ok" ? "✅" : v[0] === "warn" ? "⚠️" : "❌"} ${v[1]}<small>${v[2]}</small>`;
+  }
+  selS.addEventListener("change", () => { scenario = SCENARIOS.find(s => s.id === selS.value); fillStrategies(); run(); });
+  selT.addEventListener("change", run);
+  fillStrategies(); run();
+})();
+
+// ---------- active nav ----------
+(function () {
+  const links = [...document.querySelectorAll("nav.side a")];
+  const sections = links.map(a => document.querySelector(a.getAttribute("href")));
+  const obs = new IntersectionObserver(entries => {
+    entries.forEach(e => { if (e.isIntersecting) { links.forEach(l => l.classList.toggle("active", l.getAttribute("href") === "#" + e.target.id)); } });
+  }, { rootMargin: "-20% 0px -70% 0px" });
+  sections.forEach(s => s && obs.observe(s));
+})();
+</script>
+</body>
+</html>
