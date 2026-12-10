@@ -4,6 +4,14 @@ import { checkForOversizedResult } from "./component/oversizedValues.js";
 
 export const MAX_JOURNAL_SIZE = 8 << 20;
 
+// The same size check pool.ts applies to queued step results.
+export function successResult(returnValue: unknown): RunResult {
+  return checkForOversizedResult({
+    kind: "success",
+    returnValue: returnValue ?? null,
+  });
+}
+
 export function failedResult(
   error: unknown,
 ): Extract<RunResult, { kind: "failed" }> {
