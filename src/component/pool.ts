@@ -131,15 +131,10 @@ async function onCompleteHandler(
     });
     return;
   }
-  const { generationNumber } = args.context;
   const workflow = await ctx.db.get("workflows", workflowId);
   assert(workflow, `Workflow not found: ${workflowId}`);
-  if (workflow.generationNumber !== generationNumber) {
-    console.error(
-      `Workflow: ${workflowId} already has generation number ${workflow.generationNumber} when completing ${stepId}. Expected ${generationNumber}`,
-    );
-    return;
-  }
+  // Record the result even if an earlier generation started the step.
+  // restart keeps steps before `from`, and the new run waits on them.
   if (!journalEntry.step.inProgress) {
     console.error(
       `Step finished but journal entry not in progress: ${stepId} status: ${journalEntry.step.runResult?.kind ?? "pending"}`,
