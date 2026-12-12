@@ -68,7 +68,7 @@
   "devDependencies": {
     "@changesets/changelog-github": "2.0.1",
     "@changesets/cli": "3.1.0",
-    "@convex-dev/eslint-plugin": "6.0.0",
+    "@convex-dev/eslint-plugin": "6.0.1",
     "@convex-dev/workpool": "0.5.1",
     "@edge-runtime/vm": "5.0.0",
     "@eslint/eslintrc": "3.3.7",
@@ -78,7 +78,7 @@
     "@typescript-eslint/parser": "8.75.0",
     "chokidar-cli": "3.0.0",
     "convex": "1.51.1",
-    "convex-helpers": "0.1.138",
+    "convex-helpers": "0.1.139",
     "convex-test": "0.0.76",
     "cpy-cli": "7.0.0",
     "eslint": "10.16.0",
