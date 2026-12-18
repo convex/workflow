@@ -1,7 +1,7 @@
-import { WorkflowManager } from "@convex-dev/workflow";
+import { sendEvent, vWorkflowId, WorkflowManager } from "@convex-dev/workflow";
 import { v } from "convex/values";
 import { components, internal } from "../_generated/api.js";
-import { internalMutation } from "../_generated/server.js";
+import { internalAction, internalMutation } from "../_generated/server.js";
 
 export const workflow = new WorkflowManager(components.workflow);
 
@@ -32,4 +32,44 @@ export const fanIn = workflow
       throw new Error("boom");
     }
     return args.width;
+  });
+
+export const alwaysFails = internalAction({
+  args: {},
+  returns: v.null(),
+  handler: async () => {
+    throw new Error("always fails");
+  },
+});
+
+export const sendSelf = internalMutation({
+  args: { workflowId: vWorkflowId },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await sendEvent(ctx, components.workflow, {
+      workflowId: args.workflowId,
+      name: "ready",
+    });
+    return null;
+  },
+});
+
+// One branch fails after a retry. The other sends itself an event and waits
+// for it.
+export const failBesideEvent = workflow
+  .define({ args: {} })
+  .handler(async (step): Promise<void> => {
+    await Promise.all([
+      step.runAction(
+        internal.test.fanIn.alwaysFails,
+        {},
+        { retry: { maxAttempts: 2, initialBackoffMs: 10, base: 1 } },
+      ),
+      (async () => {
+        await step.runMutation(internal.test.fanIn.sendSelf, {
+          workflowId: step.workflowId,
+        });
+        await step.awaitEvent({ name: "ready" });
+      })(),
+    ]);
   });
