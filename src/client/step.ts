@@ -80,6 +80,17 @@ export class StepExecutor {
       throw new Error(journalSizeError(this.journalEntrySize, this.workflowId));
     }
   }
+  // The startSteps call that run() is waiting on, if any.
+  private inFlight: Promise<unknown> | undefined;
+  private stopped = false;
+
+  // Called when the handler finishes before the executor. Stops run() from
+  // starting more steps and waits for any startSteps call already in flight.
+  async stop(): Promise<void> {
+    this.stopped = true;
+    await this.inFlight?.catch(() => undefined);
+  }
+
   async run(): Promise<WorkerResult> {
     while (true) {
       const message = await this.receiver.get();
@@ -96,7 +107,13 @@ export class StepExecutor {
         const message = await this.receiver.get();
         messages.push(message);
       }
-      const entries = await this.startSteps(messages);
+      if (this.stopped) {
+        return { type: "executorBlocked" };
+      }
+      const started = this.startSteps(messages);
+      this.inFlight = started;
+      const entries = await started;
+      this.inFlight = undefined;
       if (entries.every((entry) => entry.step.runResult)) {
         for (let i = 0; i < entries.length; i++) {
           const entry = entries[i];

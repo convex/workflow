@@ -81,4 +81,18 @@ describe("fan-in of parallel steps", () => {
       expect(after).toEqual(before);
     },
   );
+
+  // The handler fails while the other branch is starting its wait step.
+  // All scheduled work should still finish.
+  test("a branch still asking for a step when the handler fails", async () => {
+    const t = initConvexTest();
+    const workflowId = await t.run((ctx) =>
+      workflow.start(ctx, internal.test.fanIn.failBesideEvent, {}),
+    );
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const status = await t.run((ctx) =>
+      getStatus(ctx, components.workflow, workflowId),
+    );
+    expect(status.type).toBe("failed");
+  });
 });
