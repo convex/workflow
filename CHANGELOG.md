@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.2
+
+### Patch Changes
+
+- Inline query and mutation steps now get the same 800 KiB result limit as
+  queued steps. Before, a larger inline result succeeded, and one over 1 MiB
+  made the whole handler run throw "Value is too large", which the workflow
+  couldn't catch.
+
+- Sending an event that another workflow waits on by ID now resumes the waiting
+  workflow. Before, `sendEvent` resumed the workflow that created the event, so
+  the waiting workflow stayed in progress until something else replayed it.
+
 ## 0.5.1
 
 ### Patch Changes
