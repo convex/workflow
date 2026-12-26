@@ -86,7 +86,7 @@
     "eslint-plugin-react-refresh": "0.5.8",
     "globals": "17.15.1",
     "npm-run-all2": "9.1.0",
-    "openai": "7.80.0",
+    "openai": "7.82.1",
     "path-exists-cli": "2.0.0",
     "pkg-pr-new": "0.0.96",
     "prettier": "3.10.3",
