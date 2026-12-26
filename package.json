@@ -90,7 +90,7 @@
     "path-exists-cli": "2.0.0",
     "pkg-pr-new": "0.0.96",
     "prettier": "3.10.3",
-    "typescript": "5.9.3",
+    "typescript": "7.1.2",
     "typescript-eslint": "8.77.0",
     "vitest": "5.1.2"
   },
