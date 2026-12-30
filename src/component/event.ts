@@ -160,17 +160,17 @@ export const send = mutation({
             consumedAt: Date.now(),
           },
         });
-        // The waiting step can belong to another workflow when it waits on
-        // this event by ID.
+        // Run the waiting step's workflow unless it has another step still in
+        // progress: that step's own completion will run it. The waiting step
+        // can belong to another workflow when it waits on this event by ID.
         const waiterId = step.workflowId;
-        const anyMoreEvents = await ctx.db
-          .query("events")
-          .withIndex("workflowId_state", (q) =>
-            q.eq("workflowId", waiterId).eq("state.kind", "waiting"),
+        const stillRunning = await ctx.db
+          .query("steps")
+          .withIndex("inProgress", (q) =>
+            q.eq("step.inProgress", true).eq("workflowId", waiterId),
           )
-          .order("desc")
           .first();
-        if (!anyMoreEvents) {
+        if (!stillRunning) {
           const workflow = await ctx.db.get("workflows", waiterId);
           assert(workflow, `Workflow ${waiterId} not found`);
           const workpool = await getWorkpool(ctx, args.workpoolOptions);
